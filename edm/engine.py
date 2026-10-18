@@ -129,7 +129,14 @@ class DownloadManager:
 
     def _load_tasks(self):
         for row in self.db.load_tasks():
-            if row["status"] in (TaskStatus.RUNNING.value, TaskStatus.QUEUED.value):
+            if row.get("to_vault"):
+                # 隐私任务重启后必处于锁定态：活跃状态统一改为 paused，
+                # 不加入 _queue，等用户在隐私空间解锁后手动 resume
+                if row["status"] in (TaskStatus.QUEUED.value, TaskStatus.RUNNING.value,
+                                     TaskStatus.MIRRORING.value, TaskStatus.SCRAPING.value):
+                    row["status"] = TaskStatus.PAUSED.value
+                    self.db.save_task(row)
+            elif row["status"] in (TaskStatus.RUNNING.value, TaskStatus.QUEUED.value):
                 row["status"] = TaskStatus.PAUSED.value
                 self.db.save_task(row)
             self.tasks[row["id"]] = row
@@ -663,7 +670,7 @@ class DownloadManager:
             except Exception:
                 pass
         # 记录下载规律
-        if not t.get("stealth") and self.config.get("predict_enabled", True):
+        if not t.get("stealth") and not t.get("to_vault") and self.config.get("predict_enabled", True):
             try:
                 ext = Path(t.get("filename") or "").suffix
                 self.db.record_pattern(host_of(t["url"]), ext.lower(), t.get("total_size") or 0, t.get("speed") or 0)
@@ -687,8 +694,7 @@ class DownloadManager:
         if ttype in ("file", "hls") and t["status"] == TaskStatus.COMPLETED.value and (path or t.get("to_vault")):
             self._apply_chains(tid, path)
         if t.get("to_vault") and t["status"] == TaskStatus.COMPLETED.value:
-            # 隐私空间任务：不写主库/主列表，完成后仅可在隐私空间查看
-            self.events.emit("notification", "隐私空间", "隐私空间任务已完成，可在隐私空间查看")
+            # 隐私空间任务：不写主库/主列表，完成后彻底静默，仅可在隐私空间查看
             self._finish_vault_task(tid)
             return
         self.update_task(tid)
@@ -796,7 +802,12 @@ class DownloadManager:
     def sample_stats(self):
         handles = list(self.handles.values())
         total_speed = sum(h.speed for h in handles)
-        active = len([h for h in handles if h.speed > 0])
+        # active 排除隐私空间任务（不泄露其活动状态）；total_speed 保留聚合值
+        active = 0
+        for tid, h in self.handles.items():
+            t = self.tasks.get(tid)
+            if h.speed > 0 and not (t and t.get("to_vault")):
+                active += 1
         self.db.add_stats_point(time.time(), total_speed, active)
         self.events.emit("stats_updated", {"total_speed": total_speed, "active": active,
                                  "active_tasks": len(self.handles),

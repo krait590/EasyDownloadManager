@@ -9,7 +9,11 @@ export const useAppStore = defineStore('app', {
     saveDir: '',
     speedLimit: 0,
     pendingDropUrl: '',
-    savedFlashAt: 0
+    savedFlashAt: 0,
+    // 隐私空间入口模式：always（常驻）/ logo（连点 Logo 唤出）/ settings（仅设置页进入）
+    vaultEntryMode: 'logo',
+    // 会话内是否已唤出入口（logo 模式下生效）
+    vaultEntryRevealed: false
   }),
   getters: {
     // 字节/秒转人类可读，如 1.5MB/s
@@ -45,6 +49,25 @@ export const useAppStore = defineStore('app', {
       this.theme = saved
       this._applyTheme()
       this._watchSystem()
+      // 隐私空间入口模式（默认 logo）
+      try {
+        const r = await call('config_get', 'vault_entry_mode')
+        if (r && r.ok && r.value) this.vaultEntryMode = r.value
+      } catch (e) { /* 桥接不可用时保持默认 */ }
+    },
+    // 连点 Logo 唤出隐私空间入口（会话内有效）
+    revealVaultEntry() {
+      this.vaultEntryRevealed = true
+    },
+    // 设置入口模式：写 config + 更新 state；切到非 logo 模式时取消唤出态
+    async setVaultEntryMode(mode) {
+      const res = await call('config_set', 'vault_entry_mode', mode)
+      if (res && res.ok) {
+        this.vaultEntryMode = mode
+        if (mode !== 'logo') this.vaultEntryRevealed = false
+      } else {
+        window.EDM.emit('notification', { title: '保存失败', message: (res && res.error) || 'vault_entry_mode' })
+      }
     },
     // 设置主题（light/dark/system）：立即应用 + 写入 config
     async setTheme(value) {

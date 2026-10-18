@@ -7,7 +7,7 @@
       <!-- 左侧：选择框 + 信息列 -->
       <div class="flex items-start gap-2 flex-1 min-w-0">
         <input
-          v-if="selectable"
+          v-if="selectable && !compact"
           type="checkbox"
           class="sel-box"
           :checked="selected"
@@ -74,11 +74,11 @@
           class="icon-btn" title="继续"
           @click="doAction('resume_task', task.id)"
         ><Play :size="15" /></button>
-        <template v-if="task.status === 'completed'">
+        <template v-if="task.status === 'completed' && !compact">
           <button class="icon-btn" title="打开文件" @click="doAction('open_file', task.id)"><ExternalLink :size="15" /></button>
           <button class="icon-btn" title="打开目录" @click="doAction('open_folder', task.id)"><FolderOpen :size="15" /></button>
         </template>
-        <div class="relative">
+        <div v-if="!compact" class="relative">
           <button class="icon-btn" title="更多" @click.stop="menuOpen = !menuOpen"><MoreHorizontal :size="15" /></button>
           <div
             v-if="menuOpen"
@@ -117,7 +117,9 @@ import ConfirmDialog from './ConfirmDialog.vue'
 const props = defineProps({
   task: { type: Object, required: true },
   selectable: { type: Boolean, default: true },
-  selected: { type: Boolean, default: false }
+  selected: { type: Boolean, default: false },
+  // 紧凑模式（隐私空间页）：隐藏选择框 / 更多菜单 / 打开文件目录，仅保留暂停/继续/删除
+  compact: { type: Boolean, default: false }
 })
 const emit = defineEmits(['update:selected'])
 

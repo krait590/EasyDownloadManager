@@ -34,15 +34,15 @@
             placeholder="搜索文件名 / 链接"
           />
         </div>
-        <!-- chip 组筛选（带数量） -->
-        <div class="flex items-center gap-1.5">
-          <button
-            v-for="c in filterChips" :key="c.value"
-            class="chip"
-            :class="{ active: filter === c.value && !(c.value === 'failed' && c.count > 0), danger: c.value === 'failed' && c.count > 0 }"
-            @click="filter = c.value"
-          >{{ c.label }} {{ c.count }}</button>
-        </div>
+        <!-- 分类筛选按钮 -->
+        <button
+          class="filter-btn"
+          :class="{ active: !!category }"
+          @click="drawerOpen = true"
+        >
+          <SlidersHorizontal :size="14" />
+          <span>{{ category || '筛选' }}</span>
+        </button>
       </template>
     </PageHeader>
 
@@ -70,9 +70,25 @@
           :selected="store.selectedIds.includes(t.id)"
           @update:selected="store.toggleSelect(t.id)"
         />
-        <EmptyState v-if="visibleTasks.length === 0" :icon="DownloadCloud" title="暂无下载任务" desc="点击右上角新建，或从浏览器扩展发起下载" />
+        <EmptyState
+          v-if="visibleTasks.length === 0"
+          :icon="DownloadCloud"
+          :title="hasFilter ? '该分类下暂无任务' : '暂无下载任务'"
+          :desc="hasFilter ? '' : '点击右上角新建，或从浏览器扩展发起下载'"
+          :action-text="hasFilter ? '清除筛选' : ''"
+          :action="hasFilter ? clearFilter : null"
+        />
       </div>
     </div>
+
+    <!-- 分类抽屉 -->
+    <CategoryDrawer
+      :open="drawerOpen"
+      :category="category"
+      :rules="categoryRules"
+      @close="drawerOpen = false"
+      @select="onSelectCategory"
+    />
 
     <!-- 批量操作条 -->
     <div v-if="store.selectedCount > 0" style="position: sticky; bottom: 0; padding: 0 24px 14px; z-index: 15">
@@ -109,20 +125,21 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
-import { Plus, Search, Play, Pause, Gauge, DownloadCloud, Link2 } from 'lucide-vue-next'
+import { Plus, Search, Play, Pause, Gauge, DownloadCloud, Link2, SlidersHorizontal } from 'lucide-vue-next'
 import { useTasksStore } from '../stores/tasks'
 import { useAppStore } from '../stores/app'
 import { call } from '../api/bridge'
+import { categoryOf } from '../utils/fileIcons'
 import TaskCard from '../components/TaskCard.vue'
 import NewTaskDialog from '../components/NewTaskDialog.vue'
 import PageHeader from '../components/PageHeader.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import EmptyState from '../components/EmptyState.vue'
+import CategoryDrawer from '../components/CategoryDrawer.vue'
 
 const store = useTasksStore()
 const appStore = useAppStore()
 const search = ref('')
-const filter = ref('all')
 const dialogOpen = ref(false)
 const dialogInitial = ref('')
 const limitMenu = ref(false)
@@ -134,34 +151,34 @@ const limitOptions = [
 ]
 const batchConfirmOpen = ref(false)
 const clipBar = ref('')
+const category = ref('')
+const drawerOpen = ref(false)
+const categoryRules = ref([])
 
-const RUNNING_GROUP = ['queued', 'running', 'mirroring', 'scraping']
-
-// chip 数量（基于 store.items，排除 completed/cancelled，与列表口径一致）
+// 列表基础口径：非 completed/cancelled
 const baseTasks = computed(() =>
   store.items.filter(t => t.status !== 'completed' && t.status !== 'cancelled'))
 
-const filterChips = computed(() => [
-  { label: '全部', value: 'all', count: baseTasks.value.length },
-  { label: '下载中', value: 'running', count: baseTasks.value.filter(t => RUNNING_GROUP.includes(t.status)).length },
-  { label: '已暂停', value: 'paused', count: baseTasks.value.filter(t => t.status === 'paused').length },
-  { label: '失败', value: 'failed', count: baseTasks.value.filter(t => t.status === 'failed').length }
-])
-
-// 列表：非 completed/cancelled，经搜索+筛选本地过滤；queued/running 排前
+// 列表：搜索 + 分类过滤叠加，按 created_at 倒序（新任务在上）
 const visibleTasks = computed(() => {
   const kw = debouncedKw.value.trim().toLowerCase()
-  const statusOrder = { queued: 0, running: 0, mirroring: 0, scraping: 0, paused: 1, failed: 1, cancelled: 1 }
-  const matchFilter = (t) => {
-    if (filter.value === 'all') return true
-    if (filter.value === 'running') return RUNNING_GROUP.includes(t.status)
-    return t.status === filter.value
-  }
   return baseTasks.value
     .filter(t => !kw || (t.filename || '').toLowerCase().includes(kw) || (t.url || '').toLowerCase().includes(kw))
-    .filter(matchFilter)
-    .sort((a, b) => (statusOrder[a.status] ?? 2) - (statusOrder[b.status] ?? 2))
+    .filter(t => !category.value || categoryOf(t.filename, categoryRules.value) === category.value)
+    .sort((a, b) => (b.created_at || 0) - (a.created_at || 0))
 })
+
+// 有筛选条件（搜索或分类）时切换空状态文案
+const hasFilter = computed(() => !!category.value || !!debouncedKw.value.trim())
+
+function clearFilter() {
+  category.value = ''
+  search.value = ''
+}
+
+function onSelectCategory(name) {
+  category.value = name
+}
 
 // 搜索防抖 200ms
 const debouncedKw = ref('')
@@ -248,6 +265,11 @@ async function setLimit(kbps) {
 
 onMounted(async () => {
   store.refresh()
+  // 分类规则（前端归类用，桥接不可用时无分类）
+  try {
+    const res = await call('config_get', 'category_rules')
+    if (res && res.ok && Array.isArray(res.value)) categoryRules.value = res.value
+  } catch (e) { /* 桥接不可用时跳过 */ }
   // 剪贴板链接检测（忽略本次会话已忽略的链接）
   try {
     const res = await call('clipboard_read')
@@ -259,6 +281,28 @@ onUnmounted(() => clearTimeout(searchTimer))
 </script>
 
 <style scoped>
+/* 分类筛选按钮（次级样式） */
+.filter-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease;
+}
+.filter-btn:hover {
+  background: var(--hover);
+}
+.filter-btn.active {
+  color: var(--primary);
+}
 .menu-item {
   padding: 6px 12px;
   font-size: 13px;

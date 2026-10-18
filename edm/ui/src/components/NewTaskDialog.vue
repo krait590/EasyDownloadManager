@@ -48,12 +48,28 @@
           <input
             v-model="savePath"
             class="input flex-1 outline-none"
+            :disabled="more.to_vault"
+            :placeholder="more.to_vault ? '加密存储（隐私空间）' : ''"
           />
           <button
             class="rounded-md transition-colors"
             style="padding: 6px 12px; font-size: 12px; background: transparent; border: 1px solid var(--border); color: var(--text); cursor: pointer"
+            :disabled="more.to_vault"
             @click="browse"
           >浏览…</button>
+        </div>
+        <div class="flex items-center gap-2 mt-2">
+          <span class="shrink-0" style="width: 64px"></span>
+          <span class="flex items-center gap-1.5 shrink-0" style="font-size: 12px; color: var(--text-dim)">
+            <Lock :size="14" />
+            <span>存入隐私空间</span>
+          </span>
+          <Toggle :checked="!!more.to_vault" @update:checked="v => more.to_vault = v" />
+        </div>
+        <div v-if="more.to_vault && !vaultMounted" class="flex items-center gap-2 mt-1.5">
+          <span class="shrink-0" style="width: 64px"></span>
+          <span style="font-size: 12px; color: var(--text-dim)">隐私空间未解锁</span>
+          <button class="link-btn" @click="goUnlock">去解锁</button>
         </div>
         <div class="flex items-center gap-2 mt-2">
           <span class="shrink-0" style="font-size: 12px; color: var(--text-dim); width: 64px">线程数</span>
@@ -113,9 +129,11 @@
 
 <script setup>
 import { ref, reactive, computed, watch, nextTick, onUnmounted } from 'vue'
-import { X, ChevronDown } from 'lucide-vue-next'
+import { useRouter } from 'vue-router'
+import { X, ChevronDown, Lock } from 'lucide-vue-next'
 import { call } from '../api/bridge'
 import { useTasksStore } from '../stores/tasks'
+import Toggle from './Toggle.vue'
 
 
 const props = defineProps({
@@ -124,6 +142,8 @@ const props = defineProps({
   initialUrl: { type: String, default: '' }
 })
 const emit = defineEmits(['close'])
+
+const router = useRouter()
 
 const store = useTasksStore()
 const taRef = ref(null)
@@ -151,9 +171,16 @@ const moreFields = [
   { key: 'proxy', label: '代理' },
   { key: 'speed_limit', label: '限速 KB/s', placeholder: '0 = 不限' },
   { key: 'note', label: '备注' },
-  { key: 'expected_hash', label: '校验值', placeholder: 'sha256:… 或 md5:…' },
-  { key: 'to_vault', label: '存入加密空间', type: 'checkbox' }
+  { key: 'expected_hash', label: '校验值', placeholder: 'sha256:… 或 md5:…' }
 ]
+
+// 隐私空间挂载态（开关开启但未解锁时给出提示）
+const vaultMounted = ref(true)
+
+function goUnlock() {
+  close()
+  router.push('/vault')
+}
 
 // URL 类型识别
 function detectType(url) {
@@ -196,7 +223,13 @@ watch(() => props.open, async (v) => {
   error.value = ''
   text.value = ''
   moreOpen.value = false
+  more.to_vault = false
   window.addEventListener('keydown', onKeydown)
+  // 查询隐私空间挂载态（未解锁时开关下方提示）
+  try {
+    const st = await call('vault_status')
+    vaultMounted.value = !!(st && st.ok && st.mounted)
+  } catch (e) { vaultMounted.value = true }
   // 预填：外部传入优先，否则尝试剪贴板（均为空文本时才填，不覆盖用户输入）
   if (!text.value) {
     if (isLink(props.initialUrl)) {
@@ -263,4 +296,15 @@ async function submit() {
   store.refresh()
 }
 </script>
+
+<style scoped>
+.link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 12px;
+  color: var(--primary);
+  cursor: pointer;
+}
+</style>
 

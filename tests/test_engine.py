@@ -98,3 +98,45 @@ def test_engine():
 if __name__ == "__main__":
     test_engine()
     print("ENGINE INTEGRATION TESTS PASSED")
+
+
+# ---------- 卡 11：无痕迹统计与重启恢复 ----------
+
+def test_sample_stats_excludes_vault_active():
+    from edm.config import Config
+    from edm.database import Database
+    from edm.engine import DownloadManager
+    from types import SimpleNamespace
+    tmp = Path(tempfile.mkdtemp())
+    db = Database(tmp / "s.db")
+    engine = DownloadManager(db, Config(db))
+    engine.tasks["n1"] = {"id": "n1", "to_vault": False}
+    engine.tasks["v1"] = {"id": "v1", "to_vault": True}
+    engine.handles["n1"] = SimpleNamespace(speed=100.0)
+    engine.handles["v1"] = SimpleNamespace(speed=200.0)
+    got = []
+    engine.events.on("stats_updated", lambda data: got.append(dict(data)))
+    engine.sample_stats()
+    # active 不含隐私任务；total_speed 保留聚合值
+    assert got[0]["active"] == 1
+    assert got[0]["total_speed"] == 300.0
+
+
+def test_load_tasks_vault_task_forced_paused():
+    from edm.config import Config
+    from edm.database import Database
+    from edm.engine import DownloadManager
+    from edm.models import DownloadTask
+    tmp = Path(tempfile.mkdtemp())
+    db = Database(tmp / "l.db")
+    row = DownloadTask(url="http://x/v.bin", filename="v.bin", save_path=str(tmp),
+                       to_vault=True, status="running").to_dict()
+    row["id"] = "vtask-1"
+    db.save_task(row)
+    engine = DownloadManager(db, Config(db))
+    t = engine.get_task("vtask-1")
+    assert t is not None
+    assert t["status"] == "paused"
+    assert "vtask-1" not in engine._queue
+    # 状态变更已持久化
+    assert db.get_task("vtask-1")["status"] == "paused"

@@ -5,8 +5,14 @@
       class="glass flex flex-col shrink-0"
       :style="{ width: store.sidebarCollapsed ? '72px' : '220px', transition: 'width .18s ease', borderRight: '1px solid var(--border)' }"
     >
-      <!-- 顶部：应用名（折叠态只显示图标） -->
-      <div class="flex items-center px-4" :class="store.sidebarCollapsed ? 'justify-center' : 'gap-2'" style="height: 56px">
+      <!-- 顶部：应用名（折叠态只显示图标）；Logo 连点唤出隐私空间入口 -->
+      <div
+        class="flex items-center px-4"
+        :class="store.sidebarCollapsed ? 'justify-center' : 'gap-2'"
+        style="height: 56px; cursor: default"
+        title=""
+        @click="onLogoClick"
+      >
         <Zap :size="18" style="color: var(--primary)" />
         <span v-if="!store.sidebarCollapsed" class="font-semibold" style="font-size: 14px">EasyDownloadManager</span>
       </div>
@@ -187,30 +193,51 @@ function onDrop(e) {
   if (isLink(uri)) store.pendingDropUrl = uri.trim()
 }
 
-const groups = [
-  {
-    label: '下载',
-    items: [
-      { path: '/downloading', label: '下载中', icon: Download },
-      { path: '/completed', label: '已完成', icon: CheckCircle2 },
-      { path: '/recycle', label: '回收站', icon: Trash2 }
-    ]
-  },
-  {
-    label: '资源',
-    items: [
-      { path: '/sniffer', label: '资源嗅探', icon: Radar },
-      { path: '/vault', label: '加密空间', icon: Lock }
-    ]
-  },
-  {
-    label: '系统',
-    items: [
-      { path: '/chains', label: '动作链', icon: Workflow },
-      { path: '/settings', label: '设置', icon: Settings }
-    ]
+const groups = computed(() => {
+  const resourceItems = [
+    { path: '/sniffer', label: '资源嗅探', icon: Radar }
+  ]
+  // 隐私空间入口显示规则：always 常驻；logo 仅唤出后显示；settings 不显示（入口移到设置页）
+  const showVault = store.vaultEntryMode === 'always' ||
+    (store.vaultEntryMode === 'logo' && store.vaultEntryRevealed)
+  if (showVault) resourceItems.push({ path: '/vault', label: '隐私空间', icon: Lock })
+  return [
+    {
+      label: '下载',
+      items: [
+        { path: '/downloading', label: '下载中', icon: Download },
+        { path: '/completed', label: '已完成', icon: CheckCircle2 },
+        { path: '/recycle', label: '回收站', icon: Trash2 }
+      ]
+    },
+    { label: '资源', items: resourceItems },
+    {
+      label: '系统',
+      items: [
+        { path: '/chains', label: '动作链', icon: Workflow },
+        { path: '/settings', label: '设置', icon: Settings }
+      ]
+    }
+  ]
+})
+
+// Logo 连点：2 秒内满 5 次唤出隐私空间入口
+let logoClickCount = 0
+let logoClickTimer = null
+
+function onLogoClick() {
+  if (store.vaultEntryMode !== 'logo' || store.vaultEntryRevealed) return
+  logoClickCount++
+  if (logoClickTimer) clearTimeout(logoClickTimer)
+  logoClickTimer = setTimeout(() => { logoClickCount = 0 }, 2000)
+  if (logoClickCount >= 5) {
+    logoClickCount = 0
+    if (logoClickTimer) clearTimeout(logoClickTimer)
+    logoClickTimer = null
+    store.revealVaultEntry()
+    window.EDM.emit('notification', { kind: 'saved', title: '已显示隐私空间入口' })
   }
-]
+}
 
 const isActive = (path) => route.path === path
 

@@ -183,6 +183,85 @@ class Vault:
         self._key = None
         self._xor_key = None
 
+    # ---------- 手势密码（等价凭证：包裹/解开主密钥材料，不重新派生） ----------
+    def _read_meta(self) -> dict:
+        try:
+            return json.loads(self.meta_path.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+
+    def _write_meta(self, m: dict):
+        self.meta_path.write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def has_pattern(self) -> bool:
+        p = self._read_meta().get("pattern")
+        return isinstance(p, dict) and bool(p.get("salt")) and bool(p.get("wrap"))
+
+    def _pattern_wrap_key(self, seq: str, psalt: bytes) -> bytes:
+        kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32,
+                         salt=psalt, iterations=self.iterations)
+        return kdf.derive(seq.encode("utf-8"))
+
+    def _wrap_material(self, material: bytes, pkey: bytes) -> bytes:
+        if self.level == VaultLevel.XOR.value:
+            return _xor_encrypt(material, pkey)
+        if not CRYPTO_OK:
+            raise VaultError("缺少 cryptography")
+        aes = AESGCM(pkey if self.level == VaultLevel.AES256.value else pkey[:16])
+        nonce = secrets.token_bytes(12)
+        return nonce + aes.encrypt(nonce, material, b"EDM_WRAP")
+
+    def _unwrap_material(self, wrap: bytes, pkey: bytes) -> bytes:
+        if self.level == VaultLevel.XOR.value:
+            return _xor_encrypt(wrap, pkey)
+        if not CRYPTO_OK:
+            raise VaultError("缺少 cryptography")
+        aes = AESGCM(pkey if self.level == VaultLevel.AES256.value else pkey[:16])
+        return aes.decrypt(wrap[:12], wrap[12:], b"EDM_WRAP")
+
+    def set_pattern(self, seq: str):
+        if not self.is_mounted():
+            raise VaultError("请先解锁隐私空间")
+        seq = (seq or "").strip()
+        if not seq or len(seq) < 4:
+            raise VaultError("手势至少连接 4 个点")
+        psalt = secrets.token_bytes(16)
+        pkey = self._pattern_wrap_key(seq, psalt)
+        material = (self._key or b"") + b"|" + (self._xor_key or b"")
+        m = self._read_meta()
+        m["pattern"] = {"salt": psalt.hex(), "wrap": self._wrap_material(material, pkey).hex()}
+        self._write_meta(m)
+
+    def clear_pattern(self):
+        if not self.is_mounted():
+            raise VaultError("请先解锁隐私空间")
+        m = self._read_meta()
+        m.pop("pattern", None)
+        self._write_meta(m)
+
+    def mount_pattern(self, seq: str):
+        p = self._read_meta().get("pattern")
+        if not (isinstance(p, dict) and p.get("salt") and p.get("wrap")):
+            raise VaultError("未设置手势密码")
+        # 记录原会话密钥：手势错误时恢复，避免打断正在进行的加密下载
+        prev_key, prev_xor = self._key, self._xor_key
+        try:
+            pkey = self._pattern_wrap_key(seq or "", bytes.fromhex(p["salt"]))
+            material = self._unwrap_material(bytes.fromhex(p["wrap"]), pkey)
+            # 按 key|xor 拆回（各密钥长度由 level 唯一确定，分隔符位置固定）
+            if self.level == VaultLevel.XOR.value:
+                if len(material) != 1 + 32 or material[:1] != b"|":
+                    raise VaultError("material 长度异常")
+                self._key, self._xor_key = None, material[1:]
+            else:
+                klen = 32 if self.level == VaultLevel.AES256.value else 16
+                if len(material) != klen + 1 + 16 or material[klen:klen + 1] != b"|":
+                    raise VaultError("分隔符缺失")
+                self._key, self._xor_key = material[:klen], material[klen + 1:]
+        except Exception:
+            self._key, self._xor_key = prev_key, prev_xor
+            raise VaultError("手势错误")
+
     # ---------- 加解密原语 ----------
     def _encrypt_bytes(self, data: bytes) -> bytes:
         if self.level == VaultLevel.XOR.value:

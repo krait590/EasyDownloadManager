@@ -151,6 +151,25 @@
           <Toggle :checked="!!cfg.vault_enabled" @update:checked="v => save('vault_enabled', v)" />
         </div>
         <div class="row">
+          <div class="row-label">隐私空间入口</div>
+          <div class="flex items-center gap-2 flex-1">
+            <select
+              :value="appStore.vaultEntryMode" class="select"
+              @change="onEntryModeChange"
+            >
+              <option value="logo">跟随系统默认（Logo 连点唤出）</option>
+              <option value="always">常驻显示</option>
+              <option value="settings">仅设置页进入</option>
+            </select>
+            <button
+              v-if="appStore.vaultEntryMode === 'settings'"
+              class="rounded-md transition-colors shrink-0"
+              style="padding: 6px 12px; font-size: 12px; background: transparent; border: 1px solid var(--border); color: var(--text); cursor: pointer"
+              @click="$router.push('/vault')"
+            >进入隐私空间</button>
+          </div>
+        </div>
+        <div class="row">
           <div class="row-label">加密等级</div>
           <select v-model="cfg.vault_level" class="select" @change="save('vault_level', cfg.vault_level)">
             <option value="xor">XOR（快速）</option>
@@ -320,6 +339,11 @@ async function browse(key) {
   if (!dirs.length) return
   cfg[key] = dirs[0]
   save(key, dirs[0])
+}
+
+// 隐私空间入口模式切换
+function onEntryModeChange(e) {
+  appStore.setVaultEntryMode(e.target.value)
 }
 
 // ---------- 危险项：shutdown/sleep/hibernate 需确认，取消回退 none ----------

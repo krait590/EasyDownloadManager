@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from edm.database import Database
 from edm.config import Config
 from edm.engine import DownloadManager
+from edm.models import DownloadTask
 from edm.vault import Vault
 from edm.torrent import bencode
 from edm.bridge.api import BridgeAPI
@@ -209,3 +210,61 @@ def test_open_extension_dir(monkeypatch):
     assert res["ok"] is True
     assert res["path"]
     assert started == [res["path"]]  # 未真的打开资源管理器
+
+
+# ---------- 卡 11：后端无痕迹 ----------
+
+def _insert_vault_task(api) -> str:
+    """直接往 engine.tasks 插入一个 to_vault 任务（绕过 add_task 的挂载检查）。"""
+    t = DownloadTask(url="http://x/secret.bin", filename="secret.bin",
+                     save_path="C:/dl", to_vault=True).to_dict()
+    t["id"] = "vault-task-1"
+    t["status"] = "paused"
+    api.engine.tasks[t["id"]] = t
+    return t["id"]
+
+
+def test_main_space_hides_vault_task():
+    api = _make_api()
+    normal_id = api.add_task({"url": "http://x/a.zip"})["id"]
+    vault_id = _insert_vault_task(api)
+    listing = api.list_tasks()
+    assert listing["ok"] is True
+    ids = [t["id"] for t in listing["tasks"]]
+    assert normal_id in ids
+    assert vault_id not in ids
+    # 主空间视角下隐私任务不存在
+    detail = api.task_detail(vault_id)
+    assert detail == {"ok": False, "error": "任务不存在"}
+    assert api.task_detail(normal_id)["ok"] is True
+
+
+def test_vault_tasks_mounted_and_unmounted(monkeypatch):
+    api = _make_api()
+    vault_id = _insert_vault_task(api)
+    # 未挂载：返回空列表
+    res = api.vault_tasks()
+    assert res == {"ok": True, "tasks": []}
+    # 挂载后：返回隐私任务
+    monkeypatch.setattr(api.engine.vault, "is_mounted", lambda: True)
+    res2 = api.vault_tasks()
+    assert res2["ok"] is True
+    assert [t["id"] for t in res2["tasks"]] == [vault_id]
+
+
+def test_batch_ops_skip_vault_tasks():
+    api = _make_api()
+    vault_id = _insert_vault_task(api)
+    # retry_failed 不作用于隐私任务
+    api.engine.tasks[vault_id]["status"] = "failed"
+    res = api.retry_failed()
+    assert res["ok"] is True and res["count"] == 0
+    assert api.engine.tasks[vault_id]["status"] == "failed"
+    # pause_all 不作用于隐私任务
+    api.engine.tasks[vault_id]["status"] = "running"
+    res2 = api.pause_all()
+    assert res2["ok"] is True and res2["count"] == 0
+    assert api.engine.tasks[vault_id]["status"] == "running"
+    # 按 id 操作仍然可用
+    assert api.pause_task(vault_id)["ok"] is True
+    assert api.engine.tasks[vault_id]["status"] == "paused"

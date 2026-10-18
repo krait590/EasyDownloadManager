@@ -20,6 +20,16 @@ export function typeIconFor(name) {
   return File
 }
 
+// 按分类规则判定文件名所属分类：extensions 小写包含匹配，未命中归「其它」
+export function categoryOf(filename, rules) {
+  const n = (filename || '').toLowerCase()
+  for (const r of Array.isArray(rules) ? rules : []) {
+    const exts = (r.extensions || []).map(e => String(e).toLowerCase()).filter(Boolean)
+    if (exts.some(ext => n.includes(ext))) return r.name
+  }
+  return '其它'
+}
+
 // 从 URL 提取文件名（对齐 edm/sniffer.py 的 filename_from_url）
 export function filenameFromUrl(url) {
   try {

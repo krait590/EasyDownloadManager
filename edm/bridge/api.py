@@ -99,7 +99,7 @@ class BridgeAPI:
             wanted = _FAILED_STATUS
         else:
             wanted = None
-        rows = list(self.engine.tasks.values())
+        rows = [t for t in self.engine.tasks.values() if not t.get("to_vault")]
         if wanted:
             rows = [t for t in rows if t.get("status") in wanted]
         rows.sort(key=lambda t: float(t.get("created_at") or 0), reverse=True)
@@ -108,7 +108,8 @@ class BridgeAPI:
     @_safe
     def task_detail(self, task_id: str) -> dict:
         t = self.engine.get_task(task_id)
-        if not t:
+        if not t or t.get("to_vault"):
+            # 隐私空间任务在主空间视角下不存在
             return {"ok": False, "error": "任务不存在"}
         return {"ok": True, "task": _public_task(t)}
 
@@ -183,10 +184,19 @@ class BridgeAPI:
     def retry_failed(self) -> dict:
         n = 0
         for tid, t in list(self.engine.tasks.items()):
-            if t.get("status") == "failed":
+            if t.get("status") == "failed" and not t.get("to_vault"):
                 self.engine.resume(tid)
                 n += 1
         return {"ok": True, "count": n}
+
+    @_safe
+    def vault_tasks(self) -> dict:
+        """隐私空间页任务列表：未挂载时返回空（不泄露任务存在性）。"""
+        if not self.engine.vault.is_mounted():
+            return {"ok": True, "tasks": []}
+        rows = [t for t in self.engine.tasks.values() if t.get("to_vault")]
+        rows.sort(key=lambda t: float(t.get("created_at") or 0), reverse=True)
+        return {"ok": True, "tasks": [_public_task(t) for t in rows]}
 
     @_safe
     def add_torrent_file(self, name: str, b64: str, save_path: str = "") -> dict:
@@ -276,7 +286,7 @@ class BridgeAPI:
     def pause_all(self) -> dict:
         n = 0
         for tid, t in list(self.engine.tasks.items()):
-            if t.get("status") in ("running", "paused"):
+            if t.get("status") in ("running", "paused") and not t.get("to_vault"):
                 self.engine.pause(tid)
                 n += 1
         return {"ok": True, "count": n}
@@ -285,7 +295,7 @@ class BridgeAPI:
     def resume_all(self) -> dict:
         n = 0
         for tid, t in list(self.engine.tasks.items()):
-            if t.get("status") in ("running", "paused"):
+            if t.get("status") in ("running", "paused") and not t.get("to_vault"):
                 self.engine.resume(tid)
                 n += 1
         return {"ok": True, "count": n}
@@ -294,7 +304,7 @@ class BridgeAPI:
     def start_all(self) -> dict:
         n = 0
         for tid, t in list(self.engine.tasks.items()):
-            if t.get("status") in ("queued", "failed"):
+            if t.get("status") in ("queued", "failed") and not t.get("to_vault"):
                 self.engine.resume(tid)
                 n += 1
         return {"ok": True, "count": n}
@@ -303,12 +313,17 @@ class BridgeAPI:
     @_safe
     def stats(self) -> dict:
         self.engine.sample_stats()
-        handles = list(self.engine.handles.values())
-        total_speed = sum(h.speed for h in handles)
+        total_speed = 0
+        active = 0
+        for tid, h in self.engine.handles.items():
+            t = self.engine.tasks.get(tid)
+            total_speed += h.speed
+            if h.speed > 0 and not (t and t.get("to_vault")):
+                active += 1
         data = {
             "total_speed": total_speed,
-            "active": len([h for h in handles if h.speed > 0]),
-            "active_tasks": len(handles),
+            "active": active,
+            "active_tasks": len(self.engine.handles),
             "queue": len(self.engine._queue),
         }
         return {"ok": True, **data}
@@ -424,6 +439,28 @@ class BridgeAPI:
         self.engine.vault.rename_entry(int(entry_id), new_name)
         self.engine.events.emit("vault_changed")
         return {"ok": True, "id": int(entry_id), "name": new_name}
+
+    @_safe
+    def vault_has_pattern(self) -> dict:
+        v = self.engine.vault
+        has = bool(v.exists()) and v.has_pattern()
+        return {"ok": True, "has": bool(has)}
+
+    @_safe
+    def vault_set_pattern(self, seq: str) -> dict:
+        self.engine.vault.set_pattern(seq)
+        return {"ok": True}
+
+    @_safe
+    def vault_clear_pattern(self) -> dict:
+        self.engine.vault.clear_pattern()
+        return {"ok": True}
+
+    @_safe
+    def vault_mount_pattern(self, seq: str) -> dict:
+        self.engine.vault.mount_pattern(seq)
+        self.engine.events.emit("vault_changed")
+        return {"ok": True}
 
     # ---------- 动作链 ----------
     @_safe

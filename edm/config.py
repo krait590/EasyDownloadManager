@@ -86,6 +86,7 @@ DEFAULT_CONFIG = {
     "tray_icon_hidden": False,
     "stealth_mode": False,
     "vault_enabled": False,           # 隐私空间入口默认隐藏，可在设置的高级选项中开启
+    "vault_entry_mode": "logo",       # 隐私空间入口方式：always / logo / settings
     "vault_entry_hidden": False,      # 是否在左侧导航中隐藏“隐私空间”入口
     "vault_level": "aes128",          # 隐私空间固定使用一种加密方式，不再让用户选择
     "advanced_options_visible": False,
