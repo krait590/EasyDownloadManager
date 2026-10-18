@@ -1,13 +1,12 @@
 """下载管理器引擎：任务队列、线程调度、进度分发、后处理（快照/归档/杀毒/动作链）。
 
-引擎运行在独立线程，通过 Qt 信号与 GUI 通信。
+引擎运行在独立线程，通过事件总线与 UI 通信。
 """
 import os, re, time, json, uuid, threading, shutil, subprocess, platform, queue as queue_mod
 from pathlib import Path
 from typing import Optional, Dict, List, Callable, Any
 
-from PySide6.QtCore import QObject, Signal, QTimer
-
+from .events import EventBus
 from .config import Config, data_dir
 from .database import Database
 from .models import DownloadTask, TaskStatus, Snapshot, ActionChain
@@ -63,20 +62,9 @@ def suggest_for(code, err_text) -> str:
     return "请检查网络连接、URL 是否正确，必要时添加代理"
 
 
-class DownloadManager(QObject):
-    task_added = Signal(str)
-    task_updated = Signal(str)
-    task_removed = Signal(str)
-    task_finished = Signal(str, str)          # id, status
-    stats_updated = Signal(dict)
-    notification = Signal(str, str)           # title, message
-    error_recorded = Signal(dict)
-    vault_changed = Signal()
-    config_changed = Signal()
-    sniff_changed = Signal()
-
+class DownloadManager:
     def __init__(self, db: Database, config: Config):
-        super().__init__()
+        self.events = EventBus()
         self.db = db
         self.config = config
         self.tasks: Dict[str, dict] = {}
@@ -174,7 +162,7 @@ class DownloadManager(QObject):
         with self._lock:
             self.tasks[t["id"]] = t
             self._queue.append(t["id"])
-        self.task_added.emit(t["id"])
+        self.events.emit("task_added", t["id"])
         return t["id"]
 
     def get_task(self, task_id: str) -> Optional[dict]:
@@ -227,7 +215,7 @@ class DownloadManager(QObject):
         if t and t["status"] in (TaskStatus.RUNNING.value, TaskStatus.QUEUED.value):
             t["status"] = TaskStatus.PAUSED.value
             self.update_task(task_id)
-            self.task_updated.emit(task_id)
+            self.events.emit("task_updated", task_id)
 
     def resume(self, task_id: str):
         t = self.tasks.get(task_id)
@@ -242,7 +230,7 @@ class DownloadManager(QObject):
             if task_id not in self._queue:
                 self._queue.append(task_id)
         self.update_task(task_id)
-        self.task_updated.emit(task_id)
+        self.events.emit("task_updated", task_id)
 
     def delete(self, task_id: str, to_trash: bool = True):
         h = self.handles.pop(task_id, None)
@@ -260,7 +248,7 @@ class DownloadManager(QObject):
         with self._lock:
             if task_id in self._queue:
                 self._queue.remove(task_id)
-        self.task_removed.emit(task_id)
+        self.events.emit("task_removed", task_id)
 
     def delete_completed_file(self, task_id: str) -> bool:
         """删除已完成任务的本地文件（可选）。"""
@@ -354,7 +342,7 @@ class DownloadManager(QObject):
         t["status"] = TaskStatus.RUNNING.value
         t["started_at"] = time.time()
         self.update_task(tid)
-        self.task_updated.emit(tid)
+        self.events.emit("task_updated", tid)
 
     def _execute(self, tid: str):
         t = self.tasks.get(tid)
@@ -443,7 +431,7 @@ class DownloadManager(QObject):
             entry = t["vault_sink"].finalize()
             t["vault_entry_id"] = entry["id"]
             t["vault_ref"] = entry["enc_name"]
-            self.vault_changed.emit()
+            self.events.emit("vault_changed")
         return path
 
     def _run_hls(self, tid: str, handle: DownloadHandle, part_dir: Path) -> Path:
@@ -464,7 +452,7 @@ class DownloadManager(QObject):
             _secure_delete(Path(path))
             t["vault_entry_id"] = entry["id"]
             t["vault_ref"] = entry["enc_name"]
-            self.vault_changed.emit()
+            self.events.emit("vault_changed")
             return Path(t["vault_ref"])
         return path
 
@@ -538,7 +526,7 @@ class DownloadManager(QObject):
                                proxy=t.get("proxy", ""), stop_event=handle.stop,
                                progress_cb=lambda d, tot: self._hls_progress(tid, d, tot, handle))
         t["status"] = TaskStatus.MIRRORING.value
-        self.task_updated.emit(tid)
+        self.events.emit("task_updated", tid)
         done, errors = mt.run()
         return dest
 
@@ -627,7 +615,7 @@ class DownloadManager(QObject):
         now = time.time()
         if now - self._last_emit.get(tid, 0) > 0.2:
             self._last_emit[tid] = now
-            self.task_updated.emit(tid)
+            self.events.emit("task_updated", tid)
 
     def _on_success(self, tid: str, result, handle: DownloadHandle):
         t = self.tasks.get(tid)
@@ -644,9 +632,9 @@ class DownloadManager(QObject):
             t["result_path"] = t.get("url", "")
             t["scrape_added"] = (result or {}).get("added", []) if isinstance(result, dict) else []
             self.update_task(tid)
-            self.task_updated.emit(tid)
-            self.task_finished.emit(tid, t["status"])
-            self.notification.emit("资源抓取完成", f"共发现 {len(t['scrape_added'])} 个资源并加入队列")
+            self.events.emit("task_updated", tid)
+            self.events.emit("task_finished", tid, t["status"])
+            self.events.emit("notification", "资源抓取完成", f"共发现 {len(t['scrape_added'])} 个资源并加入队列")
             return
         t["result_path"] = str(path) if path else ""
         # 哈希校验
@@ -700,14 +688,14 @@ class DownloadManager(QObject):
             self._apply_chains(tid, path)
         if t.get("to_vault") and t["status"] == TaskStatus.COMPLETED.value:
             # 隐私空间任务：不写主库/主列表，完成后仅可在隐私空间查看
-            self.notification.emit("隐私空间", "隐私空间任务已完成，可在隐私空间查看")
+            self.events.emit("notification", "隐私空间", "隐私空间任务已完成，可在隐私空间查看")
             self._finish_vault_task(tid)
             return
         self.update_task(tid)
         if t["status"] == TaskStatus.COMPLETED.value:
-            self.notification.emit("下载完成", t.get("filename", ""))
-        self.task_updated.emit(tid)
-        self.task_finished.emit(tid, t["status"])
+            self.events.emit("notification", "下载完成", t.get("filename", ""))
+        self.events.emit("task_updated", tid)
+        self.events.emit("task_finished", tid, t["status"])
 
     def _finish_vault_task(self, tid: str):
         """隐私空间任务完成后从主空间移除，仅保留隐私空间内的加密文件。"""
@@ -721,16 +709,16 @@ class DownloadManager(QObject):
         with self._lock:
             if tid in self._queue:
                 self._queue.remove(tid)
-        self.vault_changed.emit()
-        self.task_removed.emit(tid)
+        self.events.emit("vault_changed")
+        self.events.emit("task_removed", tid)
 
     def _on_pause(self, tid: str):
         t = self.tasks.get(tid)
         if not t: return
         t["status"] = TaskStatus.PAUSED.value
         self.update_task(tid)
-        self.task_updated.emit(tid)
-        self.task_finished.emit(tid, TaskStatus.PAUSED.value)
+        self.events.emit("task_updated", tid)
+        self.events.emit("task_finished", tid, TaskStatus.PAUSED.value)
 
     def _on_failure(self, tid: str, exc: Exception):
         t = self.tasks.get(tid)
@@ -747,12 +735,12 @@ class DownloadManager(QObject):
         if not t.get("stealth") and not t.get("to_vault"):
             self._record_error(t, msg, code, suggest_for(code, msg))
         self.update_task(tid)
-        self.task_updated.emit(tid)
-        self.task_finished.emit(tid, TaskStatus.FAILED.value)
+        self.events.emit("task_updated", tid)
+        self.events.emit("task_finished", tid, TaskStatus.FAILED.value)
 
     def _record_error(self, t: dict, msg: str, code, suggestion: str):
         self.db.add_error(t.get("url", ""), t.get("filename", ""), msg, code, suggestion)
-        self.error_recorded.emit({"url": t.get("url", ""), "filename": t.get("filename", ""),
+        self.events.emit("error_recorded", {"url": t.get("url", ""), "filename": t.get("filename", ""),
                                   "error": msg, "status_code": code, "suggestion": suggestion})
 
     # ---------- 后处理 ----------
@@ -761,9 +749,9 @@ class DownloadManager(QObject):
         chains = [ActionChain.from_dict(c) for c in self.db.list_chains() if c["enabled"]]
         for c in chains:
             try:
-                actionchain.apply_chain(c, Path(path), t, log_cb=lambda m: self.notification.emit("动作链", m))
+                actionchain.apply_chain(c, Path(path), t, log_cb=lambda m: self.events.emit("notification", "动作链", m))
             except Exception as e:
-                self.notification.emit("动作链失败", str(e))
+                self.events.emit("notification", "动作链失败", str(e))
 
     def _scan_file(self, tid: str, path: Path):
         try:
@@ -810,7 +798,7 @@ class DownloadManager(QObject):
         total_speed = sum(h.speed for h in handles)
         active = len([h for h in handles if h.speed > 0])
         self.db.add_stats_point(time.time(), total_speed, active)
-        self.stats_updated.emit({"total_speed": total_speed, "active": active,
+        self.events.emit("stats_updated", {"total_speed": total_speed, "active": active,
                                  "active_tasks": len(self.handles),
                                  "queue": len(self._queue)})
 

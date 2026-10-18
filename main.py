@@ -1,5 +1,5 @@
 ﻿"""EasyDownloadManager 桌面端入口。"""
-import sys, os, platform
+import sys, os
 from pathlib import Path
 
 # 保证以源码方式运行时模块可导入
@@ -110,107 +110,11 @@ def selftest() -> int:
     return 0 if msg == "SELFTEST OK" else 1
 
 
-def smoke() -> int:
-    """离屏 GUI 冒烟测试：验证冻结产物能构建完整界面、导航树与任务卡片渲染正常。
-
-    供打包后 QA 使用：EasyDownloadManager.exe --smoke
-    """
-    import tempfile
-    from pathlib import Path
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    try:
-        from PySide6.QtWidgets import QApplication
-        from PySide6.QtGui import QFont
-        app = QApplication.instance() or QApplication([])
-        app.setFont(QFont("Microsoft YaHei UI", 9))
-        from edm.config import Config
-        from edm.database import Database
-        from edm.engine import DownloadManager
-        from edm.gui.theme import apply_theme
-        from edm.gui.main_window import MainWindow
-        apply_theme(app, "dark")
-
-        tmp = Path(tempfile.mkdtemp())
-        db = Database(tmp / "smoke.db")
-        engine = DownloadManager(db, Config(db))
-        engine.data_dir = tmp / "appdata"
-        win = MainWindow(engine)
-        engine.tasks["s1"] = {
-            "id": "s1", "url": "https://example.com/a.zip", "filename": "离线安装包.zip",
-            "status": "completed", "task_type": "file", "threads": 8,
-            "total_size": 104857600, "downloaded": 104857600, "speed": 0, "eta": 0,
-            "result_path": r"C:\Users\me\Downloads\离线安装包.zip"}
-        win._refresh_task_list()
-        app.processEvents()
-
-        assert win.nav.topLevelItemCount() == 5, "导航根节点数量异常"
-        assert win.nav.topLevelItem(0).text(0) == "全部下载"
-        item = win.task_list.item(0)
-        widget = win.task_list.itemWidget(item)
-        assert widget is not None, "任务卡片未创建"
-        # 卡片高度必须容得下内容，否则文字会被上下裁切
-        assert win.task_list.visualItemRect(item).height() >= widget.sizeHint().height(), "任务卡片被裁切"
-        for key in ("recycle", "chains", "settings", "vault", "all",
-                    "st:running", "st:done", "st:failed"):
-            win._select_nav(key)
-            app.processEvents()
-        assert win.stack.currentIndex() == 0
-        win.grab().save(str(tmp / "smoke.png"))
-        msg = "SMOKE OK"
-    except Exception as exc:
-        msg = f"SMOKE FAILED: {exc}"
-    result_path = Path(os.environ.get("TEMP", ".")) / "edm_smoke_result.txt"
-    result_path.write_text(msg, encoding="utf-8")
-    print(msg, flush=True)
-    return 0 if msg == "SMOKE OK" else 1
-
-
 def main():
-    # 高 DPI 支持
-    os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
-    from PySide6.QtWidgets import QApplication
-    from PySide6.QtGui import QFont
-
-    app = QApplication(sys.argv)
-    app.setApplicationName("EasyDownloadManager")
-    app.setOrganizationName("EDM")
-    if platform.system() == "Windows":
-        f = QFont("Microsoft YaHei UI", 9)
-        f.setFamilies(["Microsoft YaHei UI", "Segoe UI Emoji", "Segoe UI Symbol"])
-        app.setFont(f)
-    else:
-        app.setFont(QFont("Sans Serif", 9))
-
-    from edm.config import Config
-    from edm.database import Database
-    from edm.engine import DownloadManager
-    from edm.gui.theme import apply_theme, make_app_icon
-    from edm.gui.main_window import MainWindow
-
-    app.setWindowIcon(make_app_icon())
-
-    db = Database()
-    config = Config(db)
-    apply_theme(app, config.get("theme", "dark"))
-    engine = DownloadManager(db, config)
-    win = MainWindow(engine)
-    engine.start()
-    win.show()
-
-    # 文件关联：双击 .edmtask / .edmchain 打开时自动导入
-    for arg in sys.argv[1:]:
-        if arg.lower().endswith((".edmtask", ".edmchain")) and os.path.isfile(arg):
-            from PySide6.QtCore import QTimer
-            QTimer.singleShot(300, lambda a=arg: win.open_file(a))
-            break
-
-    code = app.exec()
-    engine.shutdown()
-    sys.exit(code)
+    from main_web import run
+    run()
 
 if __name__ == "__main__":
     if "--selftest" in sys.argv:
         sys.exit(selftest())
-    if "--smoke" in sys.argv:
-        sys.exit(smoke())
     main()

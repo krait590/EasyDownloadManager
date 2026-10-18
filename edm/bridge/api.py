@@ -1,0 +1,422 @@
+"""pywebview 桥接层：把引擎能力暴露给前端 JS（window.pywebview.api.*）。
+
+所有公开方法都返回 dict：成功 {"ok": True, ...}，失败 {"ok": False, "error": "..."}，
+绝不向 JS 抛异常。引擎事件通过 window.EDM.emit(name, payload) 推送到前端。
+"""
+import json
+import os
+import subprocess
+import functools
+from pathlib import Path
+from urllib.parse import urlsplit, unquote
+from typing import Any, Callable, List, Optional
+
+import webview
+
+from ..models import DownloadTask, ActionChain
+from ..config import DEFAULT_CONFIG
+from .. import actionchain
+
+
+# 过滤用的状态分组
+_ACTIVE_STATUS = ("queued", "running", "paused", "mirroring", "scraping")
+_DONE_STATUS = ("completed",)
+_FAILED_STATUS = ("failed", "cancelled")
+
+
+def _safe(fn):
+    """把方法异常统一包成 {"ok": False, "error": ...}。"""
+    @functools.wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        try:
+            return fn(self, *args, **kwargs)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+    return wrapper
+
+
+def _jsonable(value: Any) -> Any:
+    """去掉无法 JSON 序列化的值（如引擎持有的 vault_sink 等运行时对象）。"""
+    try:
+        json.dumps(value)
+        return value
+    except Exception:
+        return None
+
+
+def _public_task(t: dict) -> dict:
+    return {k: _jsonable(v) for k, v in (t or {}).items()}
+
+
+def _guess_filename(url: str) -> str:
+    name = unquote(urlsplit(url or "").path.rsplit("/", 1)[-1] if "/" in urlsplit(url or "").path else "")
+    return name or "download"
+
+
+class BridgeAPI:
+    """暴露给 JS 的 API 集合。window_getter 为无参函数，返回当前 webview 窗口。"""
+
+    def __init__(self, engine, window_getter: Callable[[], Any]):
+        self.engine = engine
+        self._window_getter = window_getter
+
+    # ---------- 内部工具 ----------
+    def _window(self):
+        try:
+            return self._window_getter()
+        except Exception:
+            return None
+
+    def _push(self, name: str, payload: dict):
+        """把引擎事件推送到前端（窗口不可用或异常时静默忽略）。"""
+        try:
+            win = self._window()
+            if win is None:
+                return
+            win.evaluate_js(
+                f"window.EDM && window.EDM.emit({json.dumps(name)}, {json.dumps(payload)})")
+        except Exception:
+            pass
+
+    def _path_of(self, task_id: str) -> Optional[Path]:
+        t = self.engine.get_task(task_id)
+        if not t:
+            return None
+        p = t.get("result_path") or ""
+        if not p and t.get("save_path") and t.get("filename"):
+            p = str(Path(t["save_path"]) / t["filename"])
+        return Path(p) if p else None
+
+    # ---------- 任务 ----------
+    @_safe
+    def list_tasks(self, filter: str = "all") -> dict:
+        f = (filter or "all").lower()
+        if f == "running":
+            wanted = _ACTIVE_STATUS
+        elif f == "done":
+            wanted = _DONE_STATUS
+        elif f == "failed":
+            wanted = _FAILED_STATUS
+        else:
+            wanted = None
+        rows = list(self.engine.tasks.values())
+        if wanted:
+            rows = [t for t in rows if t.get("status") in wanted]
+        rows.sort(key=lambda t: float(t.get("created_at") or 0), reverse=True)
+        return {"ok": True, "tasks": [_public_task(t) for t in rows]}
+
+    @_safe
+    def task_detail(self, task_id: str) -> dict:
+        t = self.engine.get_task(task_id)
+        if not t:
+            return {"ok": False, "error": "任务不存在"}
+        return {"ok": True, "task": _public_task(t)}
+
+    @_safe
+    def add_task(self, opts: Optional[dict] = None) -> dict:
+        opts = dict(opts or {})
+        urls = opts.pop("urls", None) or []
+        if not urls:
+            urls = [opts.get("url") or ""]
+        created: List[str] = []
+        for u in urls:
+            u = (u or "").strip()
+            if not u:
+                continue
+            data = dict(opts)
+            data["url"] = u
+            fields = {k: v for k, v in data.items()
+                      if k in DownloadTask.__dataclass_fields__ and k != "id"}
+            task = DownloadTask(**fields)
+            if not task.filename:
+                task.filename = _guess_filename(u)
+            if not task.save_path:
+                task.save_path = self.engine.save_dir_for(task.filename or "")
+            created.append(self.engine.add_task(task))
+        if not created:
+            return {"ok": False, "error": "缺少 URL"}
+        return {"ok": True, "id": created[0], "ids": created, "count": len(created)}
+
+    @_safe
+    def pause_task(self, task_id: str) -> dict:
+        self.engine.pause(task_id)
+        return {"ok": True, "id": task_id}
+
+    @_safe
+    def resume_task(self, task_id: str) -> dict:
+        self.engine.resume(task_id)
+        return {"ok": True, "id": task_id}
+
+    @_safe
+    def delete_task(self, task_id: str, to_trash: bool = True) -> dict:
+        self.engine.delete(task_id, to_trash=bool(to_trash))
+        return {"ok": True, "id": task_id}
+
+    @_safe
+    def redownload(self, snapshot_id: int) -> dict:
+        tid = self.engine.redownload(int(snapshot_id))
+        return {"ok": True, "id": tid}
+
+    @_safe
+    def open_file(self, task_id: str) -> dict:
+        p = self._path_of(task_id)
+        if not p or not p.exists():
+            return {"ok": False, "error": "文件不存在"}
+        os.startfile(str(p))
+        return {"ok": True, "path": str(p)}
+
+    @_safe
+    def open_folder(self, task_id: str) -> dict:
+        p = self._path_of(task_id)
+        if not p:
+            return {"ok": False, "error": "文件不存在"}
+        target = p if p.exists() else p.parent
+        subprocess.Popen(["explorer", "/select,", str(target)])
+        return {"ok": True, "path": str(target)}
+
+    @_safe
+    def pause_all(self) -> dict:
+        n = 0
+        for tid, t in list(self.engine.tasks.items()):
+            if t.get("status") in ("running", "paused"):
+                self.engine.pause(tid)
+                n += 1
+        return {"ok": True, "count": n}
+
+    @_safe
+    def resume_all(self) -> dict:
+        n = 0
+        for tid, t in list(self.engine.tasks.items()):
+            if t.get("status") in ("running", "paused"):
+                self.engine.resume(tid)
+                n += 1
+        return {"ok": True, "count": n}
+
+    @_safe
+    def start_all(self) -> dict:
+        n = 0
+        for tid, t in list(self.engine.tasks.items()):
+            if t.get("status") in ("queued", "failed"):
+                self.engine.resume(tid)
+                n += 1
+        return {"ok": True, "count": n}
+
+    # ---------- 全局 ----------
+    @_safe
+    def stats(self) -> dict:
+        self.engine.sample_stats()
+        handles = list(self.engine.handles.values())
+        total_speed = sum(h.speed for h in handles)
+        data = {
+            "total_speed": total_speed,
+            "active": len([h for h in handles if h.speed > 0]),
+            "active_tasks": len(handles),
+            "queue": len(self.engine._queue),
+        }
+        return {"ok": True, **data}
+
+    @_safe
+    def set_speed_limit(self, kbps: int) -> dict:
+        kbps = int(kbps or 0)
+        self.engine.config.set("global_speed_limit", kbps)
+        self.engine._global_limiter.set_limit(kbps)
+        return {"ok": True, "kbps": kbps}
+
+    # ---------- 嗅探 ----------
+    @_safe
+    def sniff_list(self, kind: Optional[str] = None) -> dict:
+        items = [it.to_dict() for it in self.engine.sniffer.list(kind)]
+        return {"ok": True, "items": items}
+
+    @_safe
+    def sniff_start(self) -> dict:
+        ok = bool(self.engine.start_sniffer())
+        return {"ok": ok, "running": ok, "url": self.engine.sniff_url}
+
+    @_safe
+    def sniff_stop(self) -> dict:
+        self.engine.stop_sniffer()
+        return {"ok": True, "running": False}
+
+    @_safe
+    def sniff_running(self) -> dict:
+        return {"ok": True, "running": bool(self.engine.sniff_running()),
+                "url": self.engine.sniff_url}
+
+    @_safe
+    def sniff_download(self, item_id: str) -> dict:
+        item = self.engine.sniffer.get(item_id)
+        if not item:
+            return {"ok": False, "error": "资源不存在"}
+        task = self.engine.sniff_task(item)
+        tid = self.engine.add_task(task)
+        return {"ok": True, "id": tid}
+
+    @_safe
+    def sniff_remove(self, item_id: str) -> dict:
+        self.engine.sniffer.remove(item_id)
+        return {"ok": True, "id": item_id}
+
+    @_safe
+    def sniff_clear(self) -> dict:
+        self.engine.sniffer.clear()
+        return {"ok": True}
+
+    # ---------- 加密空间 ----------
+    @_safe
+    def vault_status(self) -> dict:
+        v = self.engine.vault
+        return {"ok": True, "exists": bool(v.exists()), "mounted": bool(v.is_mounted())}
+
+    @_safe
+    def vault_create(self, password: str) -> dict:
+        level = self.engine.config.get("vault_level", "aes128")
+        self.engine.vault.create(password, level)
+        self.engine.events.emit("vault_changed")
+        return {"ok": True, "exists": True, "mounted": True}
+
+    @_safe
+    def vault_mount(self, password: str) -> dict:
+        self.engine.vault.mount(password)
+        self.engine.events.emit("vault_changed")
+        return {"ok": True, "mounted": True}
+
+    @_safe
+    def vault_lock(self) -> dict:
+        self.engine.vault.lock()
+        self.engine.events.emit("vault_changed")
+        return {"ok": True, "mounted": False}
+
+    @_safe
+    def vault_list(self) -> dict:
+        return {"ok": True, "entries": self.engine.vault.list_entries()}
+
+    @_safe
+    def vault_import(self, paths: Optional[list] = None) -> dict:
+        added = []
+        for p in paths or []:
+            src = Path(p)
+            if not src.exists():
+                continue
+            added.append(self.engine.vault.encrypt_file(src, display_name=src.name))
+        self.engine.events.emit("vault_changed")
+        return {"ok": True, "entries": added, "count": len(added)}
+
+    @_safe
+    def vault_extract(self, entry_id: int, dest_dir: str) -> dict:
+        out = self.engine.vault.extract(int(entry_id), Path(dest_dir))
+        return {"ok": True, "path": str(out)}
+
+    @_safe
+    def vault_delete(self, entry_id: int) -> dict:
+        self.engine.vault.delete_entry(int(entry_id))
+        self.engine.events.emit("vault_changed")
+        return {"ok": True, "id": int(entry_id)}
+
+    @_safe
+    def vault_rename(self, entry_id: int, new_name: str) -> dict:
+        self.engine.vault.rename_entry(int(entry_id), new_name)
+        self.engine.events.emit("vault_changed")
+        return {"ok": True, "id": int(entry_id), "name": new_name}
+
+    # ---------- 动作链 ----------
+    @_safe
+    def chain_list(self) -> dict:
+        return {"ok": True, "chains": self.engine.db.list_chains()}
+
+    @_safe
+    def chain_save(self, chain_dict: dict) -> dict:
+        c = dict(chain_dict or {})
+        cid = self.engine.db.save_chain({
+            "id": c.get("id"),
+            "name": c.get("name") or "新动作链",
+            "trigger": c.get("trigger") or "download_complete",
+            "conditions": c.get("conditions") or [],
+            "actions": c.get("actions") or [],
+            "enabled": bool(c.get("enabled", True)),
+        })
+        return {"ok": True, "id": cid}
+
+    @_safe
+    def chain_delete(self, name: str) -> dict:
+        for c in self.engine.db.list_chains():
+            if c["name"] == name:
+                self.engine.db.delete_chain(c["id"])
+                return {"ok": True, "name": name}
+        return {"ok": False, "error": "动作链不存在"}
+
+    @_safe
+    def chain_run_test(self, chain_dict: dict, file_path: str) -> dict:
+        chain = ActionChain.from_dict(chain_dict or {})
+        result = actionchain.apply_chain(chain, Path(file_path), {})
+        return {"ok": bool(result.get("ok")), "result": result}
+
+    # ---------- 回收站 ----------
+    @_safe
+    def trash_list(self) -> dict:
+        return {"ok": True, "snapshots": self.engine.db.list_snapshots()}
+
+    @_safe
+    def trash_restore(self, snapshot_id: int) -> dict:
+        tid = self.engine.redownload(int(snapshot_id))
+        return {"ok": True, "id": tid}
+
+    @_safe
+    def trash_purge(self) -> dict:
+        rows = self.engine.db.list_snapshots("deleted")
+        for r in rows:
+            self.engine.db.delete_snapshot(r["id"])
+        return {"ok": True, "count": len(rows)}
+
+    # ---------- 设置 ----------
+    @_safe
+    def config_get(self, key: Optional[str] = None) -> dict:
+        if key:
+            return {"ok": True, "value": self.engine.config.get(key)}
+        merged = {k: self.engine.config.get(k) for k in DEFAULT_CONFIG}
+        return {"ok": True, **merged}
+
+    @_safe
+    def config_set(self, key: str, value: Any) -> dict:
+        self.engine.config.set(key, value)
+        self.engine.events.emit("config_changed")
+        return {"ok": True, "key": key}
+
+    # ---------- 对话框 / 剪贴板 ----------
+    @_safe
+    def pick_directory(self, title: str = "选择目录") -> dict:
+        win = self._window()
+        if win is None:
+            return {"ok": True, "paths": []}
+        res = win.create_file_dialog(webview.FOLDER_DIALOG, allow_multiple=True)
+        return {"ok": True, "paths": list(res) if res else []}
+
+    @_safe
+    def pick_files(self, title: str = "选择文件") -> dict:
+        win = self._window()
+        if win is None:
+            return {"ok": True, "paths": []}
+        res = win.create_file_dialog(webview.OPEN_DIALOG, allow_multiple=True)
+        return {"ok": True, "paths": list(res) if res else []}
+
+    @_safe
+    def clipboard_read(self) -> dict:
+        import pyperclip
+        return {"ok": True, "text": pyperclip.paste()}
+
+    # ---------- 事件推送 ----------
+    def bind_events(self):
+        """订阅引擎事件并推送到前端 window.EDM.emit(name, payload)。"""
+        bus = self.engine.events
+        bus.on("task_added", lambda tid: self._push("task_added", {"id": tid}))
+        bus.on("task_updated", lambda tid: self._push("task_updated", {"id": tid}))
+        bus.on("task_removed", lambda tid: self._push("task_removed", {"id": tid}))
+        bus.on("task_finished",
+               lambda tid, status="": self._push("task_finished", {"id": tid, "status": status}))
+        bus.on("stats_updated", lambda data: self._push("stats_updated", dict(data or {})))
+        bus.on("notification",
+               lambda title, msg="": self._push("notification", {"title": title, "message": msg}))
+        bus.on("error_recorded", lambda data: self._push("error_recorded", dict(data or {})))
+        bus.on("vault_changed", lambda: self._push("vault_changed", {}))
+        bus.on("config_changed", lambda: self._push("config_changed", {}))
+        bus.on("sniff_changed", lambda: self._push("sniff_changed", {}))

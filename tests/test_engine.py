@@ -3,9 +3,6 @@
 import os, sys, time, threading, hashlib, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtWidgets import QApplication
-app = QApplication.instance() or QApplication([])
 
 import http.server, socketserver
 DATA = os.urandom(1 * 1024 * 1024)
@@ -30,7 +27,7 @@ BASE = f"http://127.0.0.1:{_srv.server_address[1]}"
 def _wait(engine, tid, timeout=30):
     deadline = time.time() + timeout
     while time.time() < deadline:
-        app.processEvents(); time.sleep(0.1)
+        time.sleep(0.1)
         t = engine.get_task(tid)
         if t is None:
             return "completed"      # 隐私空间任务完成后会移出主空间
@@ -83,7 +80,7 @@ def test_engine():
         id6 = engine.add_task(DownloadTask(url=BASE + "/p.bin", filename="p.bin", save_path=str(tmp / "d2"), threads=4))
         def pause_later(): time.sleep(0.1); engine.pause(id6)
         threading.Thread(target=pause_later, daemon=True).start()
-        time.sleep(0.35); app.processEvents()
+        time.sleep(0.35)
         assert engine.get_task(id6)["status"] == "paused"
         engine.resume(id6)
         assert _wait(engine, id6) == "completed"

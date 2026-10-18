@@ -146,7 +146,7 @@ Easydownloadmanager（简称 EDM）是一款完全免费、开源的桌面端下
 
 层次 技术
 
-桌面框架 Qt 6 + QML（原生性能，安装包 ~6MB）
+桌面框架 Python + pywebview（界面为 Web UI：Vue 3 + Vite + Tailwind，构建产物 edm/ui/dist 内嵌，pystray 托盘）
 
 下载引擎 自研 C++ 多线程调度器（libcurl + OpenSSL）
 

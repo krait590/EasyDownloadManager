@@ -1,0 +1,90 @@
+// 仅开发预览用
+// 桥接封装：pywebview 桥接 + 事件总线 + dev 环境 mock
+
+// 事件总线：Python 侧调用 window.EDM.emit(name, payload)
+const listeners = new Map()
+window.EDM = {
+  emit(name, payload) { (listeners.get(name) || []).forEach(fn => { try { fn(payload) } catch (e) {} }) },
+  on(name, fn) {
+    if (!listeners.has(name)) listeners.set(name, [])
+    listeners.get(name).push(fn)
+    return () => { const a = listeners.get(name); const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1) }
+  }
+}
+
+// API 封装：dev 环境（无 pywebview）用 mock
+const hasBackend = () => !!(window.pywebview && window.pywebview.api)
+export async function call(method, ...args) {
+  if (!hasBackend()) return mockCall(method, args)
+  return window.pywebview.api[method](...args)
+}
+
+// 最小假数据（仅开发预览用）：字段对齐后端任务 dict
+const NOW = Math.floor(Date.now() / 1000)
+const MOCK_TASKS = [
+  { id: 't1', url: 'https://example.com/setup.zip', filename: '安装包-setup.zip', save_path: 'C:/Downloads',
+    status: 'running', total_size: 104857600, downloaded: 65536000, speed: 819200, eta: 48, threads: 8,
+    error: '', created_at: NOW - 100, task_type: 'direct', note: '', result_path: '' },
+  { id: 't2', url: 'https://example.com/video.mp4', filename: '视频素材.mp4', save_path: 'C:/Downloads',
+    status: 'paused', total_size: 209715200, downloaded: 31884288, speed: 0, eta: 0, threads: 8,
+    error: '', created_at: NOW - 300, task_type: 'direct', note: '', result_path: '' },
+  { id: 't3', url: 'https://example.com/docs.pdf', filename: '文档合集.pdf', save_path: 'C:/Downloads',
+    status: 'queued', total_size: 5242880, downloaded: 0, speed: 0, eta: 0, threads: 8,
+    error: '', created_at: NOW - 200, task_type: 'direct', note: '', result_path: '' },
+  { id: 't4', url: 'https://example.com/failed.iso', filename: '镜像.iso', save_path: 'C:/Downloads',
+    status: 'failed', total_size: 734003200, downloaded: 104857600, speed: 0, eta: 0, threads: 8,
+    error: '连接超时（mock）', created_at: NOW - 500, task_type: 'direct', note: '', result_path: '' },
+  { id: 't5', url: 'https://example.com/done.zip', filename: '已完成-压缩包.zip', save_path: 'C:/Downloads',
+    status: 'completed', total_size: 104857600, downloaded: 104857600, speed: 0, eta: 0, threads: 8,
+    error: '', created_at: NOW - 900, task_type: 'direct', note: '', result_path: 'C:/Downloads/已完成-压缩包.zip' }
+]
+const MOCK_TRASH = [
+  { id: 1, filename: '旧文件-报告.pdf', total_size: 1048576, save_path: 'C:/Downloads/旧文件-报告.pdf',
+    downloaded_at: NOW - 86400, source: 'browser' },
+  { id: 2, filename: '旧文件-音乐.mp3', total_size: 5242880, save_path: '', downloaded_at: NOW - 172800, source: 'extension' }
+]
+// 与 edm/config.py DEFAULT_CONFIG 对齐的 mock 配置
+const MOCK_CONFIG = {
+  save_dir: 'C:/Downloads', theme: 'light', clipboard_monitor: true,
+  default_threads: 8, max_concurrent: 3, global_speed_limit: 0, per_task_speed_limit: 0,
+  category_auto_sort: false, categories_root: 'C:/Downloads',
+  proxy: '', proxy_user: '', proxy_pass: '', user_agent: 'Mozilla/5.0 EDM/2.0',
+  after_all_complete: 'none', snapshot_enabled: true, antivirus_scan: false,
+  vault_enabled: false, vault_level: 'aes128', stealth_mode: false,
+  sniff_enabled: true, sniff_port: 8765, tray_icon_hidden: false
+}
+
+function mockCall(method, args) {
+  switch (method) {
+    case 'list_tasks':
+      return { ok: true, tasks: MOCK_TASKS }
+    case 'task_detail': {
+      const t = MOCK_TASKS.find(x => x.id === args[0])
+      return t ? { ok: true, task: t } : { ok: false, error: '任务不存在' }
+    }
+    case 'stats':
+      return { ok: true, total_speed: 819200, active: 1 }
+    case 'config_get':
+      return args[0] ? { ok: true, value: MOCK_CONFIG[args[0]] } : { ok: true, ...MOCK_CONFIG }
+    case 'sniff_list':
+      return { ok: true, items: [] }
+    case 'sniff_running':
+      return { ok: true, running: false, url: 'http://127.0.0.1:8765' }
+    case 'vault_status':
+      return { ok: true, exists: false, mounted: false }
+    case 'vault_list':
+      return { ok: true, entries: [] }
+    case 'chain_list':
+      return { ok: true, chains: [] }
+    case 'add_task':
+      return { ok: true, id: 'mock-1', ids: ['mock-1'], count: 1 }
+    case 'trash_list':
+      return { ok: true, snapshots: MOCK_TRASH }
+    case 'trash_restore':
+      return { ok: true, id: 'mock-restored' }
+    case 'trash_purge':
+      return { ok: true, count: MOCK_TRASH.length }
+    default:
+      return { ok: true }
+  }
+}

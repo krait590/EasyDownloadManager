@@ -1,0 +1,106 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ===== 设计令牌：浅色 ===== */
+:root {
+  --bg: #F5F6FA;
+  --card: #FFFFFF;
+  --text: #1F2430;
+  --text-dim: #8A90A2;
+  --primary: #4F6EF7;
+  --primary-grad: linear-gradient(90deg, #4F6EF7, #7C9AFF);
+  --success: #2FBD85;
+  --danger: #F2564F;
+  --border: rgba(0, 0, 0, .06);
+}
+
+/* ===== 设计令牌：深色 ===== */
+.dark {
+  --bg: #14161C;
+  --card: #1E2129;
+  --text: #E8EAF0;
+  --text-dim: #8A90A2;
+  --primary: #4F6EF7;
+  --primary-grad: linear-gradient(90deg, #4F6EF7, #7C9AFF);
+  --success: #2FBD85;
+  --danger: #F2564F;
+  --border: rgba(255, 255, 255, .08);
+}
+
+/* ===== 全局 ===== */
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Microsoft YaHei UI', 'Segoe UI', system-ui, sans-serif;
+  font-size: 14px;
+}
+
+::selection {
+  background: var(--primary);
+  color: #fff;
+}
+
+/* 滚动条细美化 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--text-dim);
+  border-radius: 3px;
+  opacity: .4;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--primary);
+}
+
+/* ===== 通用类 ===== */
+.card {
+  background: var(--card);
+  border-radius: 12px;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, .06);
+  border: 1px solid var(--border);
+}
+
+.glass {
+  background: rgba(255, 255, 255, .72);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+.dark .glass {
+  background: rgba(20, 22, 28, .72);
+}
+
+.btn-primary {
+  background: var(--primary-grad);
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: filter 150ms ease, transform 150ms ease;
+}
+.btn-primary:hover {
+  filter: brightness(1.05);
+}
+.btn-primary:active {
+  transform: scale(.98);
+}
+
+/* ===== 页面切换淡入 ===== */
+.page-fade-enter-active {
+  transition: opacity 150ms ease;
+}
+.page-fade-leave-active {
+  transition: opacity 150ms ease;
+}
+.page-fade-enter-from,
+.page-fade-leave-to {
+  opacity: 0;
+}
