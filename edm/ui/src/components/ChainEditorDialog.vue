@@ -14,8 +14,7 @@
           <label class="shrink-0" style="width: 72px; font-size: 13px; color: var(--text-dim)">名称</label>
           <input
             v-model="name"
-            class="flex-1 rounded-md outline-none"
-            style="padding: 7px 10px; font-size: 13px; background: transparent; border: 1px solid var(--border); color: var(--text)"
+            class="input flex-1 outline-none"
             placeholder="动作链名称"
           />
         </div>
@@ -23,8 +22,7 @@
           <label class="shrink-0" style="width: 72px; font-size: 13px; color: var(--text-dim)">触发时机</label>
           <select
             v-model="trigger"
-            class="flex-1 rounded-md outline-none"
-            style="padding: 7px 10px; font-size: 13px; background: var(--card); border: 1px solid var(--border); color: var(--text); cursor: pointer"
+            class="select flex-1 outline-none"
           >
             <option value="download_complete">下载完成时</option>
           </select>
@@ -35,21 +33,24 @@
           <div style="font-size: 13px; font-weight: 600">条件（全部满足才执行）</div>
           <button class="add-btn" @click="addCondition"><Plus :size="14" /> 添加条件</button>
         </div>
-        <div v-for="(c, i) in conditions" :key="i" class="flex items-center gap-2 mb-1.5">
-          <select
-            v-model="c.type"
-            class="rounded-md outline-none"
-            style="width: 110px; padding: 6px 8px; font-size: 12px; background: var(--card); border: 1px solid var(--border); color: var(--text); cursor: pointer"
-          >
-            <option v-for="o in condTypeOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
-          </select>
-          <input
-            v-model="c.value"
-            class="flex-1 rounded-md outline-none"
-            style="padding: 6px 10px; font-size: 12px; background: transparent; border: 1px solid var(--border); color: var(--text)"
-            :placeholder="condPlaceholder(c.type)"
-          />
-          <button class="del-btn" title="删除条件" @click="conditions.splice(i, 1)"><X :size="14" /></button>
+        <div v-for="(c, i) in conditions" :key="i" class="mb-1.5">
+          <div class="flex items-center gap-2">
+            <select
+              v-model="c.type"
+              class="select"
+              style="width: 110px; font-size: 12px"
+            >
+              <option v-for="o in condTypeOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
+            </select>
+            <input
+              v-model="c.value"
+              class="input flex-1 outline-none"
+              style="font-size: 12px"
+              :placeholder="condPlaceholder(c.type)"
+            />
+            <button class="icon-btn danger" title="删除条件" @click="conditions.splice(i, 1)"><X :size="14" /></button>
+          </div>
+          <div v-if="condDesc(c.type)" style="font-size: 12px; color: var(--text-dim); margin: 3px 0 0 118px">{{ condDesc(c.type) }}</div>
         </div>
         <div v-if="conditions.length === 0" style="font-size: 12px; color: var(--text-dim)">无条件 = 对所有文件生效</div>
 
@@ -58,37 +59,40 @@
           <div style="font-size: 13px; font-weight: 600">动作（依次执行）</div>
           <button class="add-btn" @click="addAction"><Plus :size="14" /> 添加动作</button>
         </div>
-        <div v-for="(a, i) in actions" :key="i" class="flex items-center gap-2 mb-1.5">
-          <select
-            v-model="a.type"
-            class="rounded-md outline-none"
-            style="width: 110px; padding: 6px 8px; font-size: 12px; background: var(--card); border: 1px solid var(--border); color: var(--text); cursor: pointer"
-          >
-            <option v-for="o in actionTypeOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
-          </select>
-          <template v-if="a.type === 'move' || a.type === 'copy'">
-            <input
-              v-model="a.target"
-              class="flex-1 rounded-md outline-none"
-              style="padding: 6px 10px; font-size: 12px; background: transparent; border: 1px solid var(--border); color: var(--text)"
-              placeholder="目标目录"
-            />
-            <button class="del-btn" title="浏览" @click="browseTarget(a)"><FolderOpen :size="14" /></button>
-          </template>
-          <template v-else-if="a.type === 'run'">
-            <input
-              v-model="a.target"
-              class="flex-1 rounded-md outline-none"
-              style="padding: 6px 10px; font-size: 12px; background: transparent; border: 1px solid var(--border); color: var(--text)"
-              placeholder="命令行，如 python C:/a.py --opt"
-            />
-            <span style="width: 26px"></span>
-          </template>
-          <template v-else>
-            <div class="flex-1" style="font-size: 12px; color: var(--text-dim)">删除已完成的文件</div>
-            <span style="width: 26px"></span>
-          </template>
-          <button class="del-btn" title="删除动作" @click="actions.splice(i, 1)"><X :size="14" /></button>
+        <div v-for="(a, i) in actions" :key="i" class="mb-1.5">
+          <div class="flex items-center gap-2">
+            <select
+              v-model="a.type"
+              class="select"
+              style="width: 110px; font-size: 12px"
+            >
+              <option v-for="o in actionTypeOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
+            </select>
+            <template v-if="a.type === 'move' || a.type === 'copy'">
+              <input
+                v-model="a.target"
+                class="input flex-1 outline-none"
+                style="font-size: 12px"
+                placeholder="目标目录"
+              />
+              <button class="icon-btn" title="浏览" @click="browseTarget(a)"><FolderOpen :size="14" /></button>
+            </template>
+            <template v-else-if="a.type === 'run'">
+              <input
+                v-model="a.target"
+                class="input flex-1 outline-none"
+                style="font-size: 12px"
+                placeholder="命令行，如 python C:/a.py --opt"
+              />
+              <span style="width: 26px"></span>
+            </template>
+            <template v-else>
+              <div class="flex-1" style="font-size: 12px; color: var(--text-dim)">删除已完成的文件</div>
+              <span style="width: 26px"></span>
+            </template>
+            <button class="icon-btn danger" title="删除动作" @click="actions.splice(i, 1)"><X :size="14" /></button>
+          </div>
+          <div v-if="actionDesc(a.type)" style="font-size: 12px; color: var(--text-dim); margin: 3px 0 0 118px">{{ actionDesc(a.type) }}</div>
         </div>
         <div v-if="actions.length === 0" style="font-size: 12px; color: var(--danger)">至少需要一个动作</div>
 
@@ -130,17 +134,17 @@ const conditions = ref([])   // [{type, value}]
 const actions = ref([])      // [{type, target, _raw?}]
 const error = ref('')
 
-// 条件/动作类型选项（卡片指定）；历史数据中引擎已有的类型动态追加，避免编辑时丢数据
+// 条件/动作类型选项（卡片指定中文文案，仅展示层，字段值不变）；历史数据中引擎已有的类型动态追加，避免编辑时丢数据
 const BASE_COND = [
-  { value: 'file_extension', label: '扩展名' },
-  { value: 'file_size', label: '大小' },
-  { value: 'category', label: '分类' }
+  { value: 'file_extension', label: '文件扩展名', desc: '按文件扩展名匹配，多个用逗号分隔' },
+  { value: 'file_size', label: '文件大小', desc: '按文件大小范围匹配，如 >100MB、10MB-1GB' },
+  { value: 'category', label: '文件分类', desc: '按下载分类匹配，如 视频、压缩包' }
 ]
 const BASE_ACTION = [
-  { value: 'move', label: '移动到' },
-  { value: 'copy', label: '复制到' },
-  { value: 'run', label: '执行命令' },
-  { value: 'delete', label: '删除' }
+  { value: 'move', label: '移动到目录', desc: '下载完成后把文件移动到指定目录' },
+  { value: 'copy', label: '复制到目录', desc: '下载完成后把文件复制到指定目录，原文件保留' },
+  { value: 'run', label: '执行命令', desc: '下载完成后执行指定命令，文件路径会追加到命令末尾' },
+  { value: 'delete', label: '删除文件', desc: '下载完成后删除该文件，不可恢复' }
 ]
 const condTypeOptions = computed(() => {
   const extra = [...new Set(conditions.value.map(c => c.type).filter(t => !BASE_COND.some(o => o.value === t) && t !== 'size_range'))]
@@ -155,10 +159,18 @@ const actionTypeOptions = computed(() => {
   return [...BASE_ACTION, ...extra.map(t => ({ value: t, label: t }))]
 })
 
+function condDesc(type) {
+  return (BASE_COND.find(o => o.value === type) || {}).desc || ''
+}
+
+function actionDesc(type) {
+  return (BASE_ACTION.find(o => o.value === type) || {}).desc || ''
+}
+
 function condPlaceholder(type) {
-  if (type === 'file_extension') return '扩展名逗号分隔，如 .zip,.rar'
-  if (type === 'file_size') return '大小，如 >100MB、<50MB、10MB-1GB'
-  return '分类名，如 视频'
+  if (type === 'file_extension') return '.zip,.rar'
+  if (type === 'file_size') return '>100MB'
+  return '视频'
 }
 
 function addCondition() {
@@ -298,18 +310,4 @@ async function save() {
   cursor: pointer;
 }
 .add-btn:hover { color: var(--primary); border-color: var(--primary); }
-.del-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--card);
-  color: var(--text-dim);
-  cursor: pointer;
-  flex-shrink: 0;
-}
-.del-btn:hover { color: var(--danger); border-color: var(--danger); }
 </style>

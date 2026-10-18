@@ -5,9 +5,16 @@
         v-for="t in toasts"
         :key="t.id"
         class="card"
-        style="padding: 10px 14px"
+        :style="t.kind === 'saved' ? 'padding: 6px 12px' : 'padding: 10px 14px'"
       >
-        <div class="flex items-start gap-2">
+        <!-- 轻提示（设置页保存）：小字 + 撤销 -->
+        <div v-if="t.kind === 'saved'" class="flex items-center gap-2">
+          <span style="font-size: 12px; color: var(--text-dim)">已保存</span>
+          <div class="flex-1"></div>
+          <button v-if="t.onUndo" class="undo-btn" @click="doUndo(t)">撤销</button>
+        </div>
+        <!-- 普通通知 -->
+        <div v-else class="flex items-start gap-2">
           <Bell :size="15" style="color: var(--primary); margin-top: 2px; flex-shrink: 0" />
           <div class="min-w-0 flex-1">
             <div class="font-medium" style="font-size: 13px">{{ t.title }}</div>
@@ -26,23 +33,41 @@ import { Bell } from 'lucide-vue-next'
 const toasts = ref([])
 let seq = 0
 let off = null
+let offUndo = null
+
+function removeToast(id) {
+  const i = toasts.value.findIndex(t => t.id === id)
+  if (i >= 0) toasts.value.splice(i, 1)
+}
+
+function doUndo(t) {
+  if (typeof t.onUndo === 'function') t.onUndo()
+  removeToast(t.id)
+}
 
 onMounted(() => {
   // 全局通知：右上角滑入，4s 自动消失，最多叠 3 条
   off = window.EDM.on('notification', (payload) => {
     const p = payload || {}
     const id = ++seq
-    toasts.value.push({ id, title: p.title || '通知', message: p.message || '' })
+    toasts.value.push({ id, kind: p.kind || '', title: p.title || '通知', message: p.message || '', onUndo: p.onUndo })
     if (toasts.value.length > 3) toasts.value.splice(0, toasts.value.length - 3)
-    setTimeout(() => {
-      const i = toasts.value.findIndex(t => t.id === id)
-      if (i >= 0) toasts.value.splice(i, 1)
-    }, 4000)
+    setTimeout(() => removeToast(id), 4000)
+  })
+  // 1.2s 窗口内的重复保存：仅替换最近一条「已保存」的撤销回调，不弹新提示
+  offUndo = window.EDM.on('saved_undo_replace', (payload) => {
+    for (let i = toasts.value.length - 1; i >= 0; i--) {
+      if (toasts.value[i].kind === 'saved') {
+        toasts.value[i].onUndo = (payload && payload.onUndo)
+        break
+      }
+    }
   })
 })
 
 onUnmounted(() => {
   if (off) off()
+  if (offUndo) offUndo()
 })
 </script>
 
@@ -60,4 +85,14 @@ onUnmounted(() => {
 .toast-slide-leave-to {
   opacity: 0;
 }
+.undo-btn {
+  padding: 2px 8px;
+  font-size: 12px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--primary);
+  cursor: pointer;
+}
+.undo-btn:hover { border-color: var(--primary); }
 </style>

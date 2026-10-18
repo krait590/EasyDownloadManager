@@ -84,6 +84,18 @@ function mockCall(method, args) {
       return { ok: true, id: 'mock-restored' }
     case 'trash_purge':
       return { ok: true, count: MOCK_TRASH.length }
+    case 'trash_purge_one': {
+      const i = MOCK_TRASH.findIndex(s => s.id === args[0])
+      if (i >= 0) MOCK_TRASH.splice(i, 1)
+      return { ok: true, id: args[0] }
+    }
+    case 'trash_file_exists':
+      return { ok: true, exists: !!(args[0] % 2 === 1) }
+    case 'config_reset':
+      Object.assign(MOCK_CONFIG, { default_threads: 8, max_concurrent: 3, global_speed_limit: 0, per_task_speed_limit: 0, sniff_port: 8765 })
+      return { ok: true, count: 1 }
+    case 'open_extension_dir':
+      return { ok: true, path: 'C:/Users/dev/AppData/Roaming/EDM/extension' }
     default:
       return { ok: true }
   }

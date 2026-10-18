@@ -153,6 +153,89 @@ class BridgeAPI:
         return {"ok": True, "id": task_id}
 
     @_safe
+    def pause_tasks(self, ids: Optional[list] = None) -> dict:
+        n = 0
+        for tid in ids or []:
+            if tid in self.engine.tasks:
+                self.engine.pause(tid)
+                n += 1
+        return {"ok": True, "count": n}
+
+    @_safe
+    def resume_tasks(self, ids: Optional[list] = None) -> dict:
+        n = 0
+        for tid in ids or []:
+            if tid in self.engine.tasks:
+                self.engine.resume(tid)
+                n += 1
+        return {"ok": True, "count": n}
+
+    @_safe
+    def delete_tasks(self, ids: Optional[list] = None, to_trash: bool = True) -> dict:
+        n = 0
+        for tid in ids or []:
+            if tid in self.engine.tasks:
+                self.engine.delete(tid, to_trash=bool(to_trash))
+                n += 1
+        return {"ok": True, "count": n}
+
+    @_safe
+    def retry_failed(self) -> dict:
+        n = 0
+        for tid, t in list(self.engine.tasks.items()):
+            if t.get("status") == "failed":
+                self.engine.resume(tid)
+                n += 1
+        return {"ok": True, "count": n}
+
+    @_safe
+    def add_torrent_file(self, name: str, b64: str, save_path: str = "") -> dict:
+        import base64
+        from ..torrent import Torrent
+        try:
+            data = base64.b64decode((b64 or "").split(",")[-1])
+            fname = Path(name or "task.torrent").name or "task.torrent"
+            tdir = self.engine.data_dir / "torrents"
+            tdir.mkdir(parents=True, exist_ok=True)
+            path = tdir / fname
+            path.write_bytes(data)
+            tor = Torrent(path)
+        except Exception:
+            return {"ok": False, "error": "无法解析种子文件"}
+        task = DownloadTask(
+            url=name, filename=tor.name,
+            save_path=save_path or self.engine.save_dir_for(tor.name),
+            task_type="bt", extra={"torrent_path": str(path)},
+        )
+        tid = self.engine.add_task(task)
+        return {"ok": True, "id": tid, "name": tor.name}
+
+    @_safe
+    def import_dropped_task(self, name: str, b64: str) -> dict:
+        import base64
+        import tempfile
+        from .. import collab
+        data = base64.b64decode((b64 or "").split(",")[-1])
+        fname = Path(name or "task.edmtask").name
+        tmpdir = Path(tempfile.mkdtemp(prefix="edm-import-"))
+        path = tmpdir / fname
+        path.write_bytes(data)
+        low = fname.lower()
+        if low.endswith(".edmtask"):
+            tasks = collab.import_tasks(path)
+            n = 0
+            for t in tasks:
+                self.engine.add_task(t)
+                n += 1
+            return {"ok": True, "count": n}
+        if low.endswith(".edmchain"):
+            c = collab.import_chain(path)
+            self.engine.db.save_chain({"name": c.name, "trigger": c.trigger,
+                                       "conditions": c.conditions, "actions": c.actions})
+            return {"ok": True, "name": c.name}
+        return {"ok": False, "error": "不支持的文件类型"}
+
+    @_safe
     def redownload(self, snapshot_id: int) -> dict:
         tid = self.engine.redownload(int(snapshot_id))
         return {"ok": True, "id": tid}
@@ -173,6 +256,21 @@ class BridgeAPI:
         target = p if p.exists() else p.parent
         subprocess.Popen(["explorer", "/select,", str(target)])
         return {"ok": True, "path": str(target)}
+
+    @_safe
+    def open_path(self, path: str) -> dict:
+        p = Path(path or "")
+        if not p.exists():
+            return {"ok": False, "error": "路径不存在"}
+        os.startfile(str(p))
+        return {"ok": True, "path": str(p)}
+
+    @_safe
+    def open_extension_dir(self) -> dict:
+        from ..config import ensure_extension_dir
+        p = ensure_extension_dir()
+        os.startfile(str(p))
+        return {"ok": True, "path": str(p)}
 
     @_safe
     def pause_all(self) -> dict:
@@ -293,14 +391,22 @@ class BridgeAPI:
 
     @_safe
     def vault_import(self, paths: Optional[list] = None) -> dict:
-        added = []
-        for p in paths or []:
+        # 逐文件处理并推送进度（vault_progress: {name, done, total}），
+        # 单个文件失败不中断，失败项写入 errors
+        paths = list(paths or [])
+        n = len(paths)
+        imported, errors = [], []
+        for i, p in enumerate(paths):
             src = Path(p)
-            if not src.exists():
-                continue
-            added.append(self.engine.vault.encrypt_file(src, display_name=src.name))
+            self._push("vault_progress", {"name": src.name, "done": i, "total": n})
+            try:
+                if not src.exists():
+                    raise FileNotFoundError("文件不存在")
+                imported.append(self.engine.vault.encrypt_file(src, display_name=src.name))
+            except Exception as exc:
+                errors.append({"name": src.name, "error": str(exc)})
         self.engine.events.emit("vault_changed")
-        return {"ok": True, "entries": added, "count": len(added)}
+        return {"ok": True, "imported": imported, "count": n, "errors": errors}
 
     @_safe
     def vault_extract(self, entry_id: int, dest_dir: str) -> dict:
@@ -368,6 +474,27 @@ class BridgeAPI:
             self.engine.db.delete_snapshot(r["id"])
         return {"ok": True, "count": len(rows)}
 
+    @_safe
+    def trash_purge_one(self, snapshot_id: int) -> dict:
+        s = self.engine.db.get_snapshot(int(snapshot_id))
+        if not s:
+            return {"ok": False, "error": "记录不存在"}
+        self.engine.db.delete_snapshot(int(snapshot_id))
+        return {"ok": True, "id": int(snapshot_id)}
+
+    @_safe
+    def trash_file_exists(self, snapshot_id: int) -> dict:
+        # 与快照记录的 save_path/filename 组合路径判断（同 redownload 的取值方式）
+        s = self.engine.db.get_snapshot(int(snapshot_id))
+        if not s:
+            return {"ok": True, "exists": False}
+        p = Path(s.get("save_path") or "")
+        if p.suffix:  # save_path 本身是完整文件路径
+            target = p
+        else:
+            target = p / (s.get("filename") or "")
+        return {"ok": True, "exists": target.exists()}
+
     # ---------- 设置 ----------
     @_safe
     def config_get(self, key: Optional[str] = None) -> dict:
@@ -381,6 +508,18 @@ class BridgeAPI:
         self.engine.config.set(key, value)
         self.engine.events.emit("config_changed")
         return {"ok": True, "key": key}
+
+    @_safe
+    def config_reset(self, keys: Optional[list] = None) -> dict:
+        # keys 为空表示全部恢复默认；逐键写回 DEFAULT_CONFIG
+        ks = list(keys) if keys else list(DEFAULT_CONFIG.keys())
+        n = 0
+        for k in ks:
+            if k in DEFAULT_CONFIG:
+                self.engine.config.set(k, DEFAULT_CONFIG[k])
+                n += 1
+        self.engine.events.emit("config_changed")
+        return {"ok": True, "count": n}
 
     # ---------- 对话框 / 剪贴板 ----------
     @_safe

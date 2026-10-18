@@ -1,19 +1,25 @@
 <template>
-  <div class="p-5 flex h-full gap-5">
-    <!-- 左侧锚点导航 -->
-    <nav class="shrink-0" style="width: 130px">
-      <div class="sticky top-0 flex flex-col gap-0.5">
-        <button
-          v-for="s in sections" :key="s.id"
-          class="text-left rounded-md px-3 py-2 transition-colors"
-          style="font-size: 13px; color: var(--text); background: transparent; border: none; cursor: pointer"
-          @click="scrollTo(s.id)"
-        >{{ s.label }}</button>
-      </div>
-    </nav>
+  <div>
+    <PageHeader title="设置" />
 
-    <!-- 右侧分组卡片 -->
-    <div class="flex-1 overflow-y-auto min-w-0 flex flex-col gap-4 pb-4">
+    <div style="padding: 0 24px 24px">
+      <div class="flex gap-5 pt-3">
+        <!-- 左侧锚点导航（IntersectionObserver 高亮当前 section） -->
+        <nav class="shrink-0" style="width: 130px">
+          <div class="flex flex-col gap-0.5">
+            <button
+              v-for="s in sections" :key="s.id"
+              class="text-left rounded-md px-3 py-2 transition-colors"
+              :style="activeSection === s.id
+                ? 'font-size: 13px; color: var(--primary); background: var(--card); border: none; cursor: pointer'
+                : 'font-size: 13px; color: var(--text); background: transparent; border: none; cursor: pointer'"
+              @click="scrollTo(s.id)"
+            >{{ s.label }}</button>
+          </div>
+        </nav>
+
+        <!-- 右侧分组卡片（滚动交给外层） -->
+        <div class="flex-1 min-w-0 flex flex-col gap-4 pb-4">
       <!-- 常规 -->
       <div id="sec-general" class="card" style="padding: 18px 20px">
         <div class="font-semibold" style="font-size: 14px">常规</div>
@@ -26,7 +32,7 @@
         </div>
         <div class="row">
           <div class="row-label">主题</div>
-          <select v-model="cfg.theme" class="select" @change="onTheme">
+          <select v-model="cfg.theme" class="select" @change="appStore.setTheme(cfg.theme)">
             <option value="light">浅色</option>
             <option value="dark">深色</option>
             <option value="system">跟随系统</option>
@@ -45,23 +51,33 @@
           <div class="row-label">默认线程数（1-32）</div>
           <input
             :value="cfg.default_threads" type="number" min="1" max="32" class="input num"
-            @change="saveNum('default_threads', $event, 1, 32)"
+            @change="commitNum('default_threads', $event)" @keyup.enter="commitNum('default_threads', $event)" @blur="commitNum('default_threads', $event)"
           />
+          <span class="hint-saved" :class="{ visible: savedHint.default_threads }">已保存</span>
         </div>
         <div class="row">
           <div class="row-label">最大同时任务数（1-10）</div>
           <input
             :value="cfg.max_concurrent" type="number" min="1" max="10" class="input num"
-            @change="saveNum('max_concurrent', $event, 1, 10)"
+            @change="commitNum('max_concurrent', $event)" @keyup.enter="commitNum('max_concurrent', $event)" @blur="commitNum('max_concurrent', $event)"
           />
+          <span class="hint-saved" :class="{ visible: savedHint.max_concurrent }">已保存</span>
         </div>
         <div class="row">
           <div class="row-label">全局限速（KB/s，0 不限）</div>
-          <input :value="cfg.global_speed_limit" type="number" min="0" class="input num" @change="saveInt('global_speed_limit', $event)" />
+          <input
+            :value="cfg.global_speed_limit" type="number" min="0" class="input num"
+            @change="commitNum('global_speed_limit', $event)" @keyup.enter="commitNum('global_speed_limit', $event)" @blur="commitNum('global_speed_limit', $event)"
+          />
+          <span class="hint-saved" :class="{ visible: savedHint.global_speed_limit }">已保存</span>
         </div>
         <div class="row">
           <div class="row-label">单任务限速（KB/s，0 不限）</div>
-          <input :value="cfg.per_task_speed_limit" type="number" min="0" class="input num" @change="saveInt('per_task_speed_limit', $event)" />
+          <input
+            :value="cfg.per_task_speed_limit" type="number" min="0" class="input num"
+            @change="commitNum('per_task_speed_limit', $event)" @keyup.enter="commitNum('per_task_speed_limit', $event)" @blur="commitNum('per_task_speed_limit', $event)"
+          />
+          <span class="hint-saved" :class="{ visible: savedHint.per_task_speed_limit }">已保存</span>
         </div>
         <div class="row">
           <div class="row-label">按分类自动整理</div>
@@ -91,12 +107,12 @@
           <div class="row-label">代理密码</div>
           <input v-model="cfg.proxy_pass" type="password" class="input flex-1 min-w-0" @change="save('proxy_pass', cfg.proxy_pass)" />
         </div>
-        <div class="row" style="align-items: flex-start">
+        <div class="row" style="align-items: flex-start; height: auto; padding: 8px 0">
           <div class="row-label" style="padding-top: 7px">User-Agent</div>
           <textarea
             v-model="cfg.user_agent" rows="3"
-            class="flex-1 min-w-0 rounded-md outline-none resize-y"
-            style="padding: 7px 10px; font-size: 13px; background: transparent; border: 1px solid var(--border); color: var(--text); font-family: inherit"
+            class="input flex-1 min-w-0 resize-y"
+            style="height: auto; padding: 7px 10px"
             @change="save('user_agent', cfg.user_agent)"
           ></textarea>
         </div>
@@ -106,8 +122,11 @@
       <div id="sec-power" class="card" style="padding: 18px 20px">
         <div class="font-semibold" style="font-size: 14px">通知与完成后</div>
         <div class="row">
-          <div class="row-label">全部完成后</div>
-          <select v-model="cfg.after_all_complete" class="select" @change="save('after_all_complete', cfg.after_all_complete)">
+          <div class="row-label flex items-center gap-1">
+            <AlertTriangle v-if="cfg.after_all_complete !== 'none'" :size="13" style="color: var(--danger); flex-shrink: 0" />
+            <span>全部完成后</span>
+          </div>
+          <select v-model="cfg.after_all_complete" class="select" @change="onAfterCompleteChange">
             <option value="none">无</option>
             <option value="shutdown">关机</option>
             <option value="sleep">睡眠</option>
@@ -149,23 +168,58 @@
         </div>
         <div class="row">
           <div class="row-label">嗅探端口</div>
-          <input :value="cfg.sniff_port" type="number" min="1" max="65535" class="input num" @change="saveInt('sniff_port', $event)" />
+          <input
+            :value="cfg.sniff_port" type="number" min="1" max="65535" class="input num"
+            @change="commitNum('sniff_port', $event)" @keyup.enter="commitNum('sniff_port', $event)" @blur="commitNum('sniff_port', $event)"
+          />
+          <span class="hint-saved" :class="{ visible: savedHint.sniff_port }">已保存</span>
         </div>
         <div class="row">
           <div class="row-label">隐藏托盘图标</div>
           <Toggle :checked="!!cfg.tray_icon_hidden" @update:checked="v => save('tray_icon_hidden', v)" />
         </div>
       </div>
+
+      <!-- 恢复默认 -->
+      <div class="flex justify-end">
+        <button
+          class="rounded-md transition-colors"
+          style="padding: 7px 14px; font-size: 13px; background: transparent; border: 1px solid var(--border); color: var(--text-dim); cursor: pointer"
+          @click="resetOpen = true"
+        >恢复默认设置</button>
+      </div>
+        </div>
+      </div>
     </div>
+
+    <ConfirmDialog
+      :open="afterCompleteOpen"
+      title="完成后系统操作"
+      body="下载全部完成后会执行该系统操作，确认开启？"
+      confirm-text="确认开启"
+      @confirm="confirmAfterComplete"
+      @cancel="cancelAfterComplete"
+    />
+
+    <ConfirmDialog
+      :open="resetOpen"
+      title="恢复默认设置"
+      body="所有设置将恢复为默认值，确定继续吗？"
+      confirm-text="恢复默认"
+      @confirm="doReset"
+      @cancel="resetOpen = false"
+    />
   </div>
 </template>
 
 <script setup>
-import { reactive, onMounted } from 'vue'
-import { FolderOpen } from 'lucide-vue-next'
+import { ref, reactive, onMounted, onUnmounted } from 'vue'
+import { FolderOpen, AlertTriangle } from 'lucide-vue-next'
 import { call } from '../api/bridge'
 import { useAppStore } from '../stores/app'
 import Toggle from '../components/Toggle.vue'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
+import PageHeader from '../components/PageHeader.vue'
 
 const appStore = useAppStore()
 const cfg = reactive({
@@ -186,33 +240,78 @@ const sections = [
   { id: 'advanced', label: '高级' }
 ]
 
+// ---------- 保存：统一走 flashSaved（1.2s 合并），lastChange 支持撤销 ----------
+let lastChange = null        // { key, oldValue }，仅对最近一次修改生效
+const prev = {}              // key -> 后端当前值（用于旧值回写与去重）
+const savedHint = reactive({})
+
 function scrollTo(id) {
   const el = document.getElementById(`sec-${id}`) || null
   if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
+function undoChange() {
+  if (!lastChange) return
+  const { key, oldValue } = lastChange
+  lastChange = null
+  call('config_set', key, oldValue).then(async () => {
+    prev[key] = oldValue
+    await reloadCfg()
+  })
+}
+
 async function save(key, value) {
+  const oldValue = prev[key] !== undefined ? prev[key] : cfg[key]
   const res = await call('config_set', key, value)
   if (res && res.ok) {
-    window.EDM.emit('notification', { title: '已保存' })
+    prev[key] = value
+    lastChange = { key, oldValue }
+    appStore.flashSaved(undoChange)
   } else {
     window.EDM.emit('notification', { title: '保存失败', message: (res && res.error) || key })
   }
 }
 
-function saveInt(key, evt) {
-  const v = Math.max(0, Math.round(Number(evt.target.value) || 0))
-  evt.target.value = v
-  cfg[key] = v
-  save(key, v)
+async function reloadCfg() {
+  const res = await call('config_get')
+  if (res && res.ok) {
+    for (const k of Object.keys(cfg)) {
+      if (res[k] !== undefined) cfg[k] = res[k]
+    }
+  }
 }
 
-function saveNum(key, evt, min, max) {
+// ---------- 数字项：change / enter / blur 三处触发，去重（值未变不重复保存），失焦即存 ----------
+const NUM_RANGES = {
+  default_threads: [1, 32],
+  max_concurrent: [1, 10],
+  global_speed_limit: [0, null],
+  per_task_speed_limit: [0, null],
+  sniff_port: [1, 65535]
+}
+
+function commitNum(key, evt) {
+  const [min, max] = NUM_RANGES[key]
   let v = Math.round(Number(evt.target.value) || 0)
-  v = Math.min(max, Math.max(min, v))
+  v = max != null ? Math.min(max, Math.max(min, v)) : Math.max(min, v)
   evt.target.value = v
   cfg[key] = v
-  save(key, v)
+  saveNum(key, v)
+}
+
+async function saveNum(key, v) {
+  if (prev[key] === v) return  // 去重：与后端当前值一致则不重复保存
+  const oldValue = prev[key] !== undefined ? prev[key] : cfg[key]
+  const res = await call('config_set', key, v)
+  if (res && res.ok) {
+    prev[key] = v
+    lastChange = { key, oldValue }
+    appStore.flashSaved(undoChange)
+    savedHint[key] = true
+    setTimeout(() => { savedHint[key] = false }, 1500)
+  } else {
+    window.EDM.emit('notification', { title: '保存失败', message: (res && res.error) || key })
+  }
 }
 
 async function browse(key) {
@@ -223,68 +322,87 @@ async function browse(key) {
   save(key, dirs[0])
 }
 
-// 主题：同步 config + 前端 store + localStorage
-function onTheme() {
-  const v = cfg.theme
-  save('theme', v)
-  appStore.theme = v
-  localStorage.setItem('edm-theme', v)
-  if (v === 'system' && !appStore._mq) {
-    appStore._mq = window.matchMedia('(prefers-color-scheme: dark)')
-    appStore._mqHandler = () => appStore._applyTheme()
-    appStore._mq.addEventListener('change', appStore._mqHandler)
+// ---------- 危险项：shutdown/sleep/hibernate 需确认，取消回退 none ----------
+const afterCompleteOpen = ref(false)
+let pendingAfterComplete = 'none'
+
+function onAfterCompleteChange() {
+  const v = cfg.after_all_complete
+  if (v === 'shutdown' || v === 'sleep' || v === 'hibernate') {
+    pendingAfterComplete = v
+    afterCompleteOpen.value = true
+  } else {
+    save('after_all_complete', v)
   }
-  if (v !== 'system' && appStore._mq) {
-    appStore._mq.removeEventListener('change', appStore._mqHandler)
-    appStore._mq = null
-    appStore._mqHandler = null
-  }
-  appStore._applyTheme()
 }
+
+function confirmAfterComplete() {
+  afterCompleteOpen.value = false
+  cfg.after_all_complete = pendingAfterComplete
+  save('after_all_complete', pendingAfterComplete)
+}
+
+function cancelAfterComplete() {
+  afterCompleteOpen.value = false
+  cfg.after_all_complete = 'none'
+  save('after_all_complete', 'none')
+}
+
+// ---------- 恢复默认设置 ----------
+const resetOpen = ref(false)
+
+async function doReset() {
+  resetOpen.value = false
+  const res = await call('config_reset', null)
+  if (res && res.ok) {
+    lastChange = null
+    await reloadCfg()
+    window.EDM.emit('notification', { title: '已恢复默认设置' })
+  } else {
+    window.EDM.emit('notification', { title: '操作失败', message: (res && res.error) || 'config_reset' })
+  }
+}
+
+// ---------- 锚点导航高亮：IntersectionObserver（阈值 0.2，rootMargin 预留 PageHeader 高度） ----------
+const activeSection = ref('')
+let observer = null
 
 onMounted(async () => {
   const res = await call('config_get')
   if (res && res.ok) {
     for (const k of Object.keys(cfg)) {
       if (res[k] !== undefined) cfg[k] = res[k]
+      prev[k] = res[k]
     }
   }
+  observer = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (e.isIntersecting) activeSection.value = e.target.id.replace('sec-', '')
+    }
+  }, { threshold: 0.2, rootMargin: '-76px 0px -55% 0px' })
+  for (const s of sections) {
+    const el = document.getElementById(`sec-${s.id}`)
+    if (el) observer.observe(el)
+  }
+})
+
+onUnmounted(() => {
+  if (observer) observer.disconnect()
 })
 </script>
 
 <style scoped>
-.row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-top: 14px;
-}
-.row-label {
-  width: 160px;
-  flex-shrink: 0;
-  font-size: 13px;
-  color: var(--text-dim);
-}
-.input {
-  padding: 7px 10px;
-  font-size: 13px;
-  background: transparent;
-  border: 1px solid var(--border);
-  color: var(--text);
-  border-radius: 6px;
-  outline: none;
+.font-semibold {
+  margin-bottom: 10px;
 }
 .input.num { width: 120px; }
-.select {
-  padding: 7px 10px;
-  font-size: 13px;
-  background: var(--card);
-  border: 1px solid var(--border);
-  color: var(--text);
-  border-radius: 6px;
-  outline: none;
-  cursor: pointer;
+.hint-saved {
+  font-size: 12px;
+  color: var(--text-dim);
+  opacity: 0;
+  transition: opacity .2s ease;
 }
+.hint-saved.visible { opacity: 1; }
 .browse-btn {
   display: flex;
   align-items: center;

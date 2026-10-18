@@ -14,7 +14,7 @@
     >
       <div class="flex items-center justify-between px-5 pt-4 pb-2 shrink-0">
         <div class="font-semibold" style="font-size: 15px">新建下载任务</div>
-        <button class="act-btn" title="关闭（Esc）" @click="close"><X :size="15" /></button>
+        <button class="icon-btn" title="关闭（Esc）" @click="close"><X :size="15" /></button>
       </div>
 
       <!-- 错误红条 -->
@@ -29,8 +29,8 @@
         <textarea
           ref="taRef"
           v-model="text"
-          class="w-full rounded-md outline-none resize-y"
-          style="height: 110px; padding: 10px; font-size: 13px; font-family: inherit; background: transparent; border: 1px solid var(--border); color: var(--text)"
+          class="input w-full resize-y outline-none"
+          style="height: 110px; padding: 10px"
           placeholder="每行一个链接（Ctrl+Enter 提交，Esc 关闭）"
         ></textarea>
         <!-- 识别标签 chips -->
@@ -47,8 +47,7 @@
           <span class="shrink-0" style="font-size: 12px; color: var(--text-dim); width: 64px">保存目录</span>
           <input
             v-model="savePath"
-            class="flex-1 rounded-md outline-none"
-            style="padding: 6px 10px; font-size: 13px; background: transparent; border: 1px solid var(--border); color: var(--text)"
+            class="input flex-1 outline-none"
           />
           <button
             class="rounded-md transition-colors"
@@ -61,8 +60,8 @@
           <input
             v-model.number="threads"
             type="number" min="1" max="32"
-            class="rounded-md outline-none"
-            style="width: 90px; padding: 6px 10px; font-size: 13px; background: transparent; border: 1px solid var(--border); color: var(--text)"
+            class="input outline-none"
+            style="width: 90px"
           />
         </div>
 
@@ -81,8 +80,7 @@
             <input
               v-if="f.type !== 'checkbox'"
               v-model="more[f.key]"
-              class="flex-1 rounded-md outline-none"
-              style="padding: 6px 10px; font-size: 13px; background: transparent; border: 1px solid var(--border); color: var(--text)"
+              class="input flex-1 outline-none"
               :placeholder="f.placeholder || ''"
             />
             <input
@@ -119,8 +117,11 @@ import { X, ChevronDown } from 'lucide-vue-next'
 import { call } from '../api/bridge'
 import { useTasksStore } from '../stores/tasks'
 
+
 const props = defineProps({
-  open: { type: Boolean, default: false }
+  open: { type: Boolean, default: false },
+  // 外部预填链接（拖拽/剪贴板提示条），非空时优先于剪贴板
+  initialUrl: { type: String, default: '' }
 })
 const emit = defineEmits(['close'])
 
@@ -179,6 +180,13 @@ const typeChips = computed(() => {
   return [...set]
 })
 
+// 剪贴板链接校验：magnet: 或 http(s)://，<2000 字符，不含换行
+function isLink(s) {
+  const t = (s || '').trim()
+  if (!t || t.length >= 2000 || /\r|\n/.test(t)) return false
+  return t.startsWith('magnet:') || /^https?:\/\//.test(t)
+}
+
 // 打开时加载默认配置；Esc 全局兜底关闭
 function onKeydown(e) {
   if (e.key === 'Escape' && props.open) close()
@@ -189,6 +197,18 @@ watch(() => props.open, async (v) => {
   text.value = ''
   moreOpen.value = false
   window.addEventListener('keydown', onKeydown)
+  // 预填：外部传入优先，否则尝试剪贴板（均为空文本时才填，不覆盖用户输入）
+  if (!text.value) {
+    if (isLink(props.initialUrl)) {
+      text.value = props.initialUrl.trim()
+    } else {
+      try {
+        const res = await call('clipboard_read')
+        const clip = (res && res.ok && res.text || '').trim()
+        if (isLink(clip)) text.value = clip
+      } catch (e) { /* 桥接不可用时跳过 */ }
+    }
+  }
   const res = await call('config_get')
   if (res && res.ok) {
     savePath.value = res.save_dir || ''
@@ -244,22 +264,3 @@ async function submit() {
 }
 </script>
 
-<style scoped>
-.act-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--card);
-  color: var(--text-dim);
-  cursor: pointer;
-  transition: color .15s ease, border-color .15s ease;
-}
-.act-btn:hover {
-  color: var(--primary);
-  border-color: var(--primary);
-}
-</style>
