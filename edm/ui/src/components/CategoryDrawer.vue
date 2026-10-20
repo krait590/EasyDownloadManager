@@ -1,10 +1,10 @@
 <template>
   <div class="drawer-root" :class="{ open }" :style="{ left }">
     <!-- 遮罩：点击关闭 -->
-    <div class="drawer-mask glass" @click="$emit('close')"></div>
+    <div class="drawer-mask" @click="$emit('close')"></div>
 
     <!-- 左侧面板：从内容区左缘滑入 -->
-    <aside ref="panelRef" class="drawer-panel glass">
+    <aside ref="panelRef" class="drawer-panel">
       <div class="flex items-center justify-between" style="padding: 14px 14px 10px">
         <span style="font-size: 13px; font-weight: 600">按分类筛选</span>
         <button class="icon-btn" style="width: 26px; height: 26px" title="关闭" @click="$emit('close')">
@@ -120,13 +120,18 @@ onUnmounted(() => {
   right: 0;
   z-index: 30;
   pointer-events: none;
+  visibility: hidden;
+  transition: visibility 0s linear 180ms;
 }
 .drawer-root.open {
   pointer-events: auto;
+  visibility: visible;
+  transition-delay: 0s;
 }
 .drawer-mask {
   position: absolute;
   inset: 0;
+  background: rgba(0, 0, 0, .18);
   opacity: 0;
   transition: opacity 180ms ease;
   cursor: pointer;
@@ -142,6 +147,7 @@ onUnmounted(() => {
   width: 240px;
   display: flex;
   flex-direction: column;
+  background: var(--card);
   border-right: 1px solid var(--border);
   box-shadow: 4px 0 16px rgba(16, 24, 40, .08);
   transform: translateX(-100%);
