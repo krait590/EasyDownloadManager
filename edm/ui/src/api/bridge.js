@@ -51,7 +51,7 @@ const MOCK_CONFIG = {
   proxy: '', proxy_user: '', proxy_pass: '', user_agent: 'Mozilla/5.0 EDM/2.0',
   after_all_complete: 'none', snapshot_enabled: true, antivirus_scan: false,
   vault_enabled: false, vault_level: 'aes128', stealth_mode: false,
-  sniff_enabled: true, sniff_port: 8765, tray_icon_hidden: false
+  sniff_enabled: true, tray_icon_hidden: false
 }
 
 function mockCall(method, args) {
@@ -69,7 +69,24 @@ function mockCall(method, args) {
     case 'sniff_list':
       return { ok: true, items: [] }
     case 'sniff_running':
-      return { ok: true, running: false, url: 'http://127.0.0.1:8765' }
+      return { ok: true, running: true, mode: 'browser-extension' }
+    case 'browser_status':
+      return { ok: true, status: {
+        extension_id: 'glkfnenjhhebbojbmlilgdelmmndlohn', pipe_running: true,
+        host_chrome: true, host_edge: true, extension_dir: 'C:/Users/dev/AppData/Roaming/EDM/extension',
+        native_host: 'com.easydownloadmanager.host', version: '2.4.0',
+        aria2: { available: true, version: '1.37.0', running: false },
+        components: {}, rules: { default: 'ask', min_bytes: 1048576, site_rules: {}, type_rules: {} }
+      } }
+    case 'components_status':
+      return { ok: true, components: {
+        'yt-dlp': { installed: false, available_version: '2026.10.21', size: 17880111, license: 'Unlicense' },
+        ffmpeg: { installed: false, available_version: '8.1.3-24-g92611900bb', size: 170541297, license: 'LGPL-2.1-or-later' }
+      }, aria2: { available: true } }
+    case 'update_status':
+      return { ok: true, status: { current_version: '2.4.0', public_key_configured: false, installer_ready: false } }
+    case 'browser_pending':
+      return { ok: true, pending: [] }
     case 'vault_status':
       return { ok: true, exists: false, mounted: false }
     case 'vault_list':
@@ -92,7 +109,7 @@ function mockCall(method, args) {
     case 'trash_file_exists':
       return { ok: true, exists: !!(args[0] % 2 === 1) }
     case 'config_reset':
-      Object.assign(MOCK_CONFIG, { default_threads: 8, max_concurrent: 3, global_speed_limit: 0, per_task_speed_limit: 0, sniff_port: 8765 })
+      Object.assign(MOCK_CONFIG, { default_threads: 8, max_concurrent: 3, global_speed_limit: 0, per_task_speed_limit: 0 })
       return { ok: true, count: 1 }
     case 'open_extension_dir':
       return { ok: true, path: 'C:/Users/dev/AppData/Roaming/EDM/extension' }

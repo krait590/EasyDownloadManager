@@ -2,7 +2,11 @@ import os, json, shutil, platform
 from pathlib import Path
 
 APP_NAME = "EasyDownloadManager"
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.4.0"
+NATIVE_HOST_NAME = "com.easydownloadmanager.host"
+EXTENSION_ID = "glkfnenjhhebbojbmlilgdelmmndlohn"
+CHROME_EXTENSION_ORIGIN = f"chrome-extension://{EXTENSION_ID}/"
+SENSITIVE_CONFIG_KEYS = {"proxy_pass"}
 
 def data_dir() -> Path:
     """应用数据目录（跨平台）。"""
@@ -90,8 +94,25 @@ DEFAULT_CONFIG = {
     "vault_entry_hidden": False,      # 是否在左侧导航中隐藏“隐私空间”入口
     "vault_level": "aes128",          # 隐私空间固定使用一种加密方式，不再让用户选择
     "advanced_options_visible": False,
-    "sniff_enabled": True,            # 媒体嗅探（浏览器扩展对接）默认开启
-    "sniff_port": 8765,               # 本地嗅探服务监听端口（仅 127.0.0.1）
+    "sniff_enabled": True,            # 浏览器媒体嗅探默认开启
+    "browser_integration_enabled": True,
+    "browser_intercept_min_bytes": 1048576,
+    "browser_default_mode": "ask",    # ask / edm / browser
+    "browser_site_rules": {},
+    "browser_type_rules": {},
+    "aria2_enabled": True,
+    "aria2_path": "",
+    "aria2_dht_enabled": True,
+    "aria2_pex_enabled": True,
+    "aria2_seed_time": 0,
+    "retry_max_attempts": 2,
+    "media_default_quality": "auto",
+    "media_download_subtitles": False,
+    "component_dir": "",
+    "update_manifest_url": "https://github.com/krait590/EasyDownloadManager/releases/latest/download/update-manifest.json",
+    "update_channel": "stable",
+    "update_public_key": "",
+    "update_auto_check": True,
     "power_schedule_enabled": False,
     "scheduled_start": "",            # HH:MM
     "scheduled_stop": "",
@@ -110,18 +131,36 @@ class Config:
 
     def _load(self):
         rows = self.db.query("SELECT key, value FROM config")
-        for k, v in rows:
+        for row in rows:
+            k, v = row["key"], row["value"]
             try:
-                self._cache[k] = json.loads(v)
+                parsed = json.loads(v)
             except Exception:
-                self._cache[k] = v
+                parsed = v
+            if k in SENSITIVE_CONFIG_KEYS and isinstance(parsed, str):
+                from .security import is_protected, protect_text, unprotect_text
+                if parsed and not is_protected(parsed):
+                    self._cache[k] = parsed
+                    self.db.execute("INSERT OR REPLACE INTO config(key, value) VALUES(?,?)",
+                                    (k, json.dumps(protect_text(parsed))))
+                    continue
+                try:
+                    parsed = unprotect_text(parsed)
+                except Exception:
+                    parsed = ""
+            self._cache[k] = parsed
 
     def get(self, key, default=None):
         return self._cache.get(key, default if default is not None else DEFAULT_CONFIG.get(key))
 
     def set(self, key, value):
         self._cache[key] = value
-        self.db.execute("INSERT OR REPLACE INTO config(key, value) VALUES(?,?)", (key, json.dumps(value, ensure_ascii=False)))
+        stored = value
+        if key in SENSITIVE_CONFIG_KEYS and isinstance(value, str) and value:
+            from .security import protect_text
+            stored = protect_text(value)
+        self.db.execute("INSERT OR REPLACE INTO config(key, value) VALUES(?,?)",
+                        (key, json.dumps(stored, ensure_ascii=False)))
 
     def save(self):
         for k, v in self._cache.items():

@@ -7,3 +7,7 @@ dist/
 node_modules/
 tasks/
 review.md
+.playwright-cli/
+.playwright-mcp/
+installer/*.exe
+assets/update_public_key.txt

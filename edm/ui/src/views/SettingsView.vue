@@ -186,14 +186,6 @@
           <Toggle :checked="!!cfg.sniff_enabled" @update:checked="v => save('sniff_enabled', v)" />
         </div>
         <div class="row">
-          <div class="row-label">嗅探端口</div>
-          <input
-            :value="cfg.sniff_port" type="number" min="1" max="65535" class="input num"
-            @change="commitNum('sniff_port', $event)" @keyup.enter="commitNum('sniff_port', $event)" @blur="commitNum('sniff_port', $event)"
-          />
-          <span class="hint-saved" :class="{ visible: savedHint.sniff_port }">已保存</span>
-        </div>
-        <div class="row">
           <div class="row-label">隐藏托盘图标</div>
           <Toggle :checked="!!cfg.tray_icon_hidden" @update:checked="v => save('tray_icon_hidden', v)" />
         </div>
@@ -248,7 +240,6 @@ const cfg = reactive({
   proxy: '', proxy_user: '', proxy_pass: '', user_agent: '',
   after_all_complete: 'none', snapshot_enabled: false, antivirus_scan: false,
   vault_enabled: false, vault_level: 'aes128', stealth_mode: false,
-  sniff_enabled: true, sniff_port: 8765, tray_icon_hidden: false
 })
 
 const sections = [
@@ -306,7 +297,6 @@ const NUM_RANGES = {
   max_concurrent: [1, 10],
   global_speed_limit: [0, null],
   per_task_speed_limit: [0, null],
-  sniff_port: [1, 65535]
 }
 
 function commitNum(key, evt) {

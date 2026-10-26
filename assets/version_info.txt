@@ -1,8 +1,8 @@
 ﻿# UTF-8
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(2, 3, 0, 0),
-    prodvers=(2, 3, 0, 0),
+    filevers=(2, 4, 0, 0),
+    prodvers=(2, 4, 0, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -15,12 +15,12 @@ VSVersionInfo(
       StringTable('080404b0', [
         StringStruct('CompanyName', 'EDM Project'),
         StringStruct('FileDescription', 'EasyDownloadManager - 全能离线下载管理器'),
-        StringStruct('FileVersion', '2.3.0'),
+        StringStruct('FileVersion', '2.4.0'),
         StringStruct('InternalName', 'EasyDownloadManager'),
         StringStruct('LegalCopyright', 'MIT License'),
         StringStruct('OriginalFilename', 'EasyDownloadManager.exe'),
         StringStruct('ProductName', 'EasyDownloadManager'),
-        StringStruct('ProductVersion', '2.3.0')
+        StringStruct('ProductVersion', '2.4.0')
       ])
     ]),
     VarFileInfo([VarStruct('Translation', [2052, 1200])])

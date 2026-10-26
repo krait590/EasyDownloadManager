@@ -49,6 +49,7 @@ def test_engine():
     engine.data_dir = tmp / "appdata"
     engine.vault.root = tmp / "vr"; engine.vault.root.mkdir(parents=True, exist_ok=True)
     engine.vault.meta_path = engine.vault.root / "vault_meta.json"
+    engine.vault.create("pw", "aes256"); engine.vault.mount("pw")
     engine.start()
     try:
         # 完成 + 快照
@@ -86,7 +87,6 @@ def test_engine():
         assert _wait(engine, id6) == "completed"
         assert Path(engine.get_task(id6)["result_path"]).stat().st_size == len(DATA)
         # 加密空间流式下载
-        engine.vault.create("pw", "aes256"); engine.vault.mount("pw")
         id7 = engine.add_task(DownloadTask(url=BASE + "/v.bin", filename="v.bin", save_path=str(tmp), to_vault=True))
         assert _wait(engine, id7) == "completed"
         e = [x for x in engine.vault.list_entries() if x["display_name"] == "v.bin"][0]
@@ -117,9 +117,9 @@ def test_sample_stats_excludes_vault_active():
     got = []
     engine.events.on("stats_updated", lambda data: got.append(dict(data)))
     engine.sample_stats()
-    # active 不含隐私任务；total_speed 保留聚合值
+    # 隐私活动的速度和活跃数都不能进入统计
     assert got[0]["active"] == 1
-    assert got[0]["total_speed"] == 300.0
+    assert got[0]["total_speed"] == 100.0
 
 
 def test_load_tasks_vault_task_forced_paused():
@@ -134,9 +134,152 @@ def test_load_tasks_vault_task_forced_paused():
     row["id"] = "vtask-1"
     db.save_task(row)
     engine = DownloadManager(db, Config(db))
+    engine.vault.root = tmp / "vr"; engine.vault.root.mkdir(parents=True, exist_ok=True)
+    engine.vault.meta_path = engine.vault.root / "vault_meta.json"
+    # 解锁前连任务存在性都不可见
+    assert engine.get_task("vtask-1") is None
+    assert engine.db.get_task("vtask-1") is not None
+    engine.vault.create("pw", "aes256"); engine.vault.mount("pw")
+    engine.on_vault_unlocked()
     t = engine.get_task("vtask-1")
     assert t is not None
     assert t["status"] == "paused"
     assert "vtask-1" not in engine._queue
-    # 状态变更已持久化
-    assert db.get_task("vtask-1")["status"] == "paused"
+    # 迁移后主库不再保留隐私任务，加密索引里是暂停态
+    assert db.get_task("vtask-1") is None
+    assert engine.private_index.load()[0]["status"] == "paused"
+
+
+def test_private_mirror_outputs_encrypted():
+    from edm.config import Config
+    from edm.database import Database
+    from edm.engine import DownloadManager
+    from edm.models import DownloadTask
+    from edm.vault import Vault
+    tmp = Path(tempfile.mkdtemp())
+    db = Database(tmp / "m.db")
+    cfg = Config(db)
+    engine = DownloadManager(db, cfg)
+    engine.data_dir = tmp / "appdata"
+    engine.vault = Vault(db, root=tmp / "vault")
+    engine.vault.create("pw", "aes256")
+    engine.vault.mount("pw")
+    engine.start()
+    try:
+        save_path = tmp / "user-mirror"
+        task = DownloadTask(url=BASE + "/", filename="site", save_path=str(save_path),
+                            to_vault=True, mirror_depth=1)
+        task.task_type = "mirror"
+        tid = engine.add_task(task)
+        assert _wait(engine, tid) == "completed"
+        assert not save_path.exists()
+        assert not (engine.data_dir / "temp" / tid).exists()
+        assert db.get_task(tid) is None
+        index = {row["id"]: row for row in engine.private_index.load(refresh=True)}
+        assert index[tid]["status"] == "completed"
+        entries = engine.vault.list_entries()
+        assert [e["display_name"] for e in entries] == ["index.html"]
+        assert engine.vault.extract(entries[0]["id"], tmp / "mirror-out").stat().st_size > 0
+    finally:
+        engine.shutdown()
+
+
+def test_engine_falls_back_to_internal_when_aria2_fails(monkeypatch):
+    from edm.config import Config
+    from edm.database import Database
+    from edm.engine import DownloadManager
+    from edm.models import DownloadTask
+    tmp = Path(tempfile.mkdtemp())
+    db = Database(tmp / "fallback.db")
+    cfg = Config(db)
+    engine = DownloadManager(db, cfg)
+    engine.data_dir = tmp / "appdata"
+    monkeypatch.setattr(engine, "_can_use_aria2", lambda task: True)
+
+    def fail_aria2(*args, **kwargs):
+        raise RuntimeError("aria2 test failure")
+
+    monkeypatch.setattr(engine, "_run_aria2", fail_aria2)
+    engine.start()
+    try:
+        task = DownloadTask(url=BASE + "/fallback.bin", filename="fallback.bin",
+                            save_path=str(tmp / "dl"), threads=2)
+        tid = engine.add_task(task)
+        assert _wait(engine, tid) == "completed"
+        item = engine.get_task(tid)
+        assert item["engine"] == "internal"
+        assert "aria2 test failure" in item["extra"]["aria2_fallback"]
+        assert Path(item["result_path"]).stat().st_size == len(DATA)
+    finally:
+        engine.shutdown()
+
+
+def test_queue_priority_and_schedule_start(monkeypatch):
+    from edm.config import Config
+    from edm.database import Database
+    from edm.engine import DownloadManager
+    from edm.models import DownloadTask
+    tmp = Path(tempfile.mkdtemp())
+    db = Database(tmp / "queue.db")
+    cfg = Config(db)
+    cfg.set("max_concurrent", 1)
+    engine = DownloadManager(db, cfg)
+    engine.data_dir = tmp / "appdata"
+    low = engine.add_task(DownloadTask(url="http://x/low.bin", filename="low.bin",
+                                       save_path=str(tmp), priority=1))
+    high = engine.add_task(DownloadTask(url="http://x/high.bin", filename="high.bin",
+                                        save_path=str(tmp), priority=10))
+    future = engine.add_task(DownloadTask(
+        url="http://x/future.bin", filename="future.bin", save_path=str(tmp),
+        priority=99, schedule_start="2999-01-01 00:00"))
+
+    started = []
+
+    class FakeThread:
+        def __init__(self, target, args=(), daemon=None):
+            self.target = target
+            self.args = args
+
+        def start(self):
+            started.append(self.args[0])
+
+    monkeypatch.setattr("edm.engine.threading.Thread", FakeThread)
+    engine._pump_queue()
+    assert started == [high]
+    assert engine.tasks[future]["status"] == "queued"
+    assert engine.tasks[low]["status"] == "queued"
+    engine._active.clear()
+    engine._queue[:] = [future]
+    engine.tasks[future]["schedule_start"] = "2000-01-01 00:00"
+    started.clear()
+    engine._pump_queue()
+    assert started == [future]
+    assert engine._active[future] is True
+
+
+def test_transient_failure_retries_then_reports():
+    from edm.config import Config
+    from edm.database import Database
+    from edm.engine import DownloadManager
+    from edm.models import DownloadTask
+    from edm.httpclient import DownloadError
+    tmp = Path(tempfile.mkdtemp())
+    db = Database(tmp / "retry.db")
+    cfg = Config(db)
+    cfg.set("retry_max_attempts", 2)
+    engine = DownloadManager(db, cfg)
+    engine.data_dir = tmp / "appdata"
+    tid = engine.add_task(DownloadTask(url="http://x/r.bin", filename="r.bin",
+                                       save_path=str(tmp)))
+    engine._on_failure(tid, DownloadError("temporary network failure"))
+    assert engine.tasks[tid]["status"] == "queued"
+    assert engine.tasks[tid]["extra"]["retry_count"] == 1
+    engine._on_failure(tid, DownloadError("temporary network failure"))
+    assert engine.tasks[tid]["status"] == "queued"
+    assert engine.tasks[tid]["extra"]["retry_count"] == 2
+    engine._on_failure(tid, DownloadError("temporary network failure"))
+    assert engine.tasks[tid]["status"] == "failed"
+    assert db.list_errors(5)[0]["filename"] == "r.bin"
+    engine.resume(tid)
+    assert engine.tasks[tid]["status"] == "queued"
+    assert engine.tasks[tid]["extra"].get("retry_count") is None

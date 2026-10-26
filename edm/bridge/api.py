@@ -16,6 +16,8 @@ import webview
 from ..models import DownloadTask, ActionChain
 from ..config import DEFAULT_CONFIG
 from .. import actionchain
+from ..torrent import MAX_TORRENT_BYTES
+from ..updater import UpdateError, UpdateManager
 
 
 # 过滤用的状态分组
@@ -45,7 +47,26 @@ def _jsonable(value: Any) -> Any:
 
 
 def _public_task(t: dict) -> dict:
-    return {k: _jsonable(v) for k, v in (t or {}).items()}
+    source = dict(t or {})
+    extra = dict(source.get("extra") or {})
+    headers = extra.pop("request_headers", {}) or extra.pop("browser_request_headers", {}) or {}
+    if headers:
+        extra["request_header_names"] = sorted(headers.keys())
+    extra.pop("cookie", None)
+    extra.pop("proxy_pass", None)
+    torrent_metadata_present = bool(extra.pop("torrent_data_b64", None))
+    torrent_metadata_present = torrent_metadata_present or bool(extra.get("torrent_path"))
+    extra.pop("torrent_path", None)
+    if torrent_metadata_present:
+        extra["torrent_metadata_present"] = True
+    result = {k: _jsonable(v) for k, v in source.items()
+              if k not in {"cookie", "proxy_pass", "secrets", "vault_sink"}}
+    result["cookie"] = ""
+    result["proxy_pass"] = ""
+    result["cookie_present"] = bool(source.get("cookie"))
+    result["proxy_pass_present"] = bool(source.get("proxy_pass"))
+    result["extra"] = _jsonable(extra) or {}
+    return result
 
 
 def _guess_filename(url: str) -> str:
@@ -59,6 +80,10 @@ class BridgeAPI:
     def __init__(self, engine, window_getter: Callable[[], Any]):
         self.engine = engine
         self._window_getter = window_getter
+        self.browser_service = None
+        self.components = getattr(engine, "components", None)
+        self.runtime = None
+        self.updater = UpdateManager(engine.config, root=self.engine.data_dir / "updates")
 
     # ---------- 内部工具 ----------
     def _window(self):
@@ -70,6 +95,11 @@ class BridgeAPI:
     def _push(self, name: str, payload: dict):
         """把引擎事件推送到前端（窗口不可用或异常时静默忽略）。"""
         try:
+            if name in {"task_added", "task_updated", "task_removed", "task_finished"}:
+                task_id = (payload or {}).get("id")
+                task = self.engine.tasks.get(task_id)
+                if task and (task.get("to_vault") or task.get("stealth")):
+                    return
             win = self._window()
             if win is None:
                 return
@@ -129,6 +159,20 @@ class BridgeAPI:
             fields = {k: v for k, v in data.items()
                       if k in DownloadTask.__dataclass_fields__ and k != "id"}
             task = DownloadTask(**fields)
+            if task.task_type == "file":
+                low = u.lower()
+                if low.startswith("magnet:"):
+                    from ..torrent import parse_magnet
+                    try:
+                        task.filename = parse_magnet(u)["name"]
+                    except Exception:
+                        task.filename = ""
+                    task.task_type = "bt"
+                else:
+                    parsed = urlsplit(u)
+                    if (parsed.scheme.lower() in ("http", "https")
+                            and parsed.path.lower().endswith(".torrent")):
+                        task.task_type = "bt"
             if not task.filename:
                 task.filename = _guess_filename(u)
             if not task.save_path:
@@ -199,23 +243,24 @@ class BridgeAPI:
         return {"ok": True, "tasks": [_public_task(t) for t in rows]}
 
     @_safe
-    def add_torrent_file(self, name: str, b64: str, save_path: str = "") -> dict:
+    def add_torrent_file(self, name: str, b64: str, save_path: str = "",
+                         to_vault: bool = False) -> dict:
         import base64
         from ..torrent import Torrent
         try:
-            data = base64.b64decode((b64 or "").split(",")[-1])
+            data = base64.b64decode((b64 or "").split(",")[-1], validate=True)
+            if not data or len(data) > MAX_TORRENT_BYTES:
+                return {"ok": False, "error": "BT 种子文件为空或过大"}
             fname = Path(name or "task.torrent").name or "task.torrent"
-            tdir = self.engine.data_dir / "torrents"
-            tdir.mkdir(parents=True, exist_ok=True)
-            path = tdir / fname
-            path.write_bytes(data)
-            tor = Torrent(path)
+            tor = Torrent(data=data)
         except Exception:
             return {"ok": False, "error": "无法解析种子文件"}
         task = DownloadTask(
             url=name, filename=tor.name,
             save_path=save_path or self.engine.save_dir_for(tor.name),
-            task_type="bt", extra={"torrent_path": str(path)},
+            to_vault=bool(to_vault), task_type="bt",
+            extra={"torrent_file_name": fname,
+                   "torrent_data_b64": base64.b64encode(data).decode("ascii")},
         )
         tid = self.engine.add_task(task)
         return {"ok": True, "id": tid, "name": tor.name}
@@ -317,14 +362,18 @@ class BridgeAPI:
         active = 0
         for tid, h in self.engine.handles.items():
             t = self.engine.tasks.get(tid)
+            if t and (t.get("to_vault") or t.get("stealth")):
+                continue
             total_speed += h.speed
             if h.speed > 0 and not (t and t.get("to_vault")):
                 active += 1
         data = {
             "total_speed": total_speed,
             "active": active,
-            "active_tasks": len(self.engine.handles),
-            "queue": len(self.engine._queue),
+            "active_tasks": len([tid for tid in self.engine.handles
+                                 if not (self.engine.tasks.get(tid) or {}).get("to_vault")]),
+            "queue": len([tid for tid in self.engine._queue
+                          if not (self.engine.tasks.get(tid) or {}).get("to_vault")]),
         }
         return {"ok": True, **data}
 
@@ -343,18 +392,20 @@ class BridgeAPI:
 
     @_safe
     def sniff_start(self) -> dict:
-        ok = bool(self.engine.start_sniffer())
-        return {"ok": ok, "running": ok, "url": self.engine.sniff_url}
+        self.engine.config.set("sniff_enabled", True)
+        self.engine.events.emit("sniff_changed")
+        return {"ok": True, "running": True, "mode": "browser-extension"}
 
     @_safe
     def sniff_stop(self) -> dict:
-        self.engine.stop_sniffer()
-        return {"ok": True, "running": False}
+        self.engine.config.set("sniff_enabled", False)
+        self.engine.events.emit("sniff_changed")
+        return {"ok": True, "running": False, "mode": "browser-extension"}
 
     @_safe
     def sniff_running(self) -> dict:
-        return {"ok": True, "running": bool(self.engine.sniff_running()),
-                "url": self.engine.sniff_url}
+        return {"ok": True, "running": bool(self.engine.config.get("sniff_enabled", True)),
+                "mode": "browser-extension"}
 
     @_safe
     def sniff_download(self, item_id: str) -> dict:
@@ -375,6 +426,129 @@ class BridgeAPI:
         self.engine.sniffer.clear()
         return {"ok": True}
 
+    # ---------- 浏览器集成 ----------
+    @_safe
+    def browser_status(self) -> dict:
+        if self.runtime is not None:
+            return {"ok": True, "status": self.runtime.browser_status()}
+        return {"ok": False, "error": "浏览器运行时未启动"}
+
+    @_safe
+    def browser_pending(self) -> dict:
+        if self.browser_service is None:
+            return {"ok": True, "pending": []}
+        return {"ok": True, "pending": self.browser_service.pending()}
+
+    @_safe
+    def browser_decide(self, opts: Optional[dict] = None) -> dict:
+        if self.browser_service is None:
+            return {"ok": False, "error": "浏览器运行时未启动"}
+        return {"ok": True, "result": self.browser_service.decide(dict(opts or {}))}
+
+    @_safe
+    def browser_capture(self, opts: Optional[dict] = None) -> dict:
+        if self.browser_service is None:
+            return {"ok": False, "error": "浏览器运行时未启动"}
+        return {"ok": True, "result": self.browser_service.capture(dict(opts or {}))}
+
+    @_safe
+    def browser_media_download(self, opts: Optional[dict] = None) -> dict:
+        if self.browser_service is None:
+            return {"ok": False, "error": "浏览器运行时未启动"}
+        return self.browser_service.media_download(dict(opts or {}))
+
+    @_safe
+    def browser_rules_get(self) -> dict:
+        from ..browser import BrowserRules
+        return {"ok": True, "rules": BrowserRules(self.engine.config).public()}
+
+    @_safe
+    def browser_rules_set(self, rules: Optional[dict] = None) -> dict:
+        from ..browser import BrowserRules
+        data = dict(rules or {})
+        manager = BrowserRules(self.engine.config)
+        default = str(data.get("default") or "").lower()
+        if default:
+            if default not in {"ask", "edm", "browser"}:
+                return {"ok": False, "error": "无效的默认模式"}
+            self.engine.config.set("browser_default_mode", default)
+        if "min_bytes" in data:
+            self.engine.config.set("browser_intercept_min_bytes", max(0, int(data["min_bytes"])))
+        if "site_rules" in data:
+            from ..runtime import _clean_rules
+            self.engine.config.set("browser_site_rules", _clean_rules(data.get("site_rules")))
+        if "type_rules" in data:
+            from ..runtime import _clean_rules
+            self.engine.config.set("browser_type_rules", _clean_rules(data.get("type_rules")))
+        if data.get("forget_scope") in {"site", "type"}:
+            manager.forget(str(data["forget_scope"]), str(data.get("key") or ""))
+        self.engine.events.emit("config_changed")
+        return {"ok": True, "rules": manager.public()}
+
+    # ---------- 组件 / aria2 ----------
+    @_safe
+    def components_status(self) -> dict:
+        from .. import aria2
+        if self.components is None:
+            return {"ok": False, "error": "组件管理器未启动"}
+        aria = aria2.health(self.engine.config)
+        aria["running"] = bool(self.engine.aria2.proc and self.engine.aria2.proc.poll() is None)
+        return {"ok": True, "components": self.components.status(), "aria2": aria}
+
+    @_safe
+    def component_install(self, name: str) -> dict:
+        if self.components is None:
+            return {"ok": False, "error": "组件管理器未启动"}
+        def progress(_phase: str, done: int, total: int):
+            self._push("component_progress", {"name": name, "done": done, "total": total})
+        result = self.components.download(str(name), progress_cb=progress)
+        self._push("components_changed", self.components.status())
+        return {"ok": True, "component": result}
+
+    @_safe
+    def component_import(self, path: str) -> dict:
+        if self.components is None:
+            return {"ok": False, "error": "组件管理器未启动"}
+        result = self.components.import_package(Path(path))
+        self._push("components_changed", self.components.status())
+        return {"ok": True, "component": result}
+
+    # ---------- signed updates ----------
+    @_safe
+    def update_status(self) -> dict:
+        return {"ok": True, "status": self.updater.status()}
+
+    @_safe
+    def update_check(self) -> dict:
+        try:
+            update = self.updater.check()
+        except UpdateError as exc:
+            if "downgrade or repeat" in str(exc):
+                self.updater.last_error = ""
+                return {"ok": True, "update": None, "status": self.updater.status(),
+                        "message": "Already up to date"}
+            raise
+        self._push("update_changed", {"status": self.updater.status(), "update": update})
+        return {"ok": True, "update": update, "status": self.updater.status()}
+
+    @_safe
+    def update_download(self) -> dict:
+        def progress(done: int, total: int):
+            self._push("update_progress", {"done": done, "total": total})
+        path = self.updater.download(progress_cb=progress)
+        self._push("update_changed", {"status": self.updater.status()})
+        return {"ok": True, "path": str(path), "status": self.updater.status()}
+
+    @_safe
+    def update_import(self, path: str) -> dict:
+        installer = self.updater.import_offline(Path(path))
+        self._push("update_changed", {"status": self.updater.status()})
+        return {"ok": True, "path": str(installer), "status": self.updater.status()}
+
+    @_safe
+    def update_install(self) -> dict:
+        return {"ok": True, "result": self.updater.install()}
+
     # ---------- 加密空间 ----------
     @_safe
     def vault_status(self) -> dict:
@@ -385,17 +559,20 @@ class BridgeAPI:
     def vault_create(self, password: str) -> dict:
         level = self.engine.config.get("vault_level", "aes128")
         self.engine.vault.create(password, level)
+        self.engine.on_vault_unlocked()
         self.engine.events.emit("vault_changed")
         return {"ok": True, "exists": True, "mounted": True}
 
     @_safe
     def vault_mount(self, password: str) -> dict:
         self.engine.vault.mount(password)
+        self.engine.on_vault_unlocked()
         self.engine.events.emit("vault_changed")
         return {"ok": True, "mounted": True}
 
     @_safe
     def vault_lock(self) -> dict:
+        self.engine.on_vault_locked()
         self.engine.vault.lock()
         self.engine.events.emit("vault_changed")
         return {"ok": True, "mounted": False}
@@ -459,6 +636,7 @@ class BridgeAPI:
     @_safe
     def vault_mount_pattern(self, seq: str) -> dict:
         self.engine.vault.mount_pattern(seq)
+        self.engine.on_vault_unlocked()
         self.engine.events.emit("vault_changed")
         return {"ok": True}
 
@@ -536,8 +714,12 @@ class BridgeAPI:
     @_safe
     def config_get(self, key: Optional[str] = None) -> dict:
         if key:
+            if key == "proxy_pass":
+                return {"ok": True, "value": "", "proxy_pass_set": bool(self.engine.config.get(key))}
             return {"ok": True, "value": self.engine.config.get(key)}
         merged = {k: self.engine.config.get(k) for k in DEFAULT_CONFIG}
+        merged["proxy_pass"] = ""
+        merged["proxy_pass_set"] = bool(self.engine.config.get("proxy_pass"))
         return {"ok": True, **merged}
 
     @_safe
@@ -596,3 +778,6 @@ class BridgeAPI:
         bus.on("vault_changed", lambda: self._push("vault_changed", {}))
         bus.on("config_changed", lambda: self._push("config_changed", {}))
         bus.on("sniff_changed", lambda: self._push("sniff_changed", {}))
+        bus.on("browser_capture", lambda data: self._push("browser_capture", dict(data or {})))
+        bus.on("browser_decision", lambda data: self._push("browser_decision", dict(data or {})))
+        bus.on("browser_rules_changed", lambda data: self._push("browser_rules_changed", dict(data or {})))

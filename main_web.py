@@ -33,14 +33,14 @@ def ui_url() -> str:
 
 
 def make_tray_image():
-    """托盘图标：靛蓝圆角方块 + 白色向下箭头。"""
-    from PIL import Image, ImageDraw
-    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-    draw.rounded_rectangle([2, 2, 61, 61], radius=14, fill=(79, 70, 229, 255))
-    draw.rectangle([28, 18, 36, 34], fill=(255, 255, 255, 255))
-    draw.polygon([(20, 34), (44, 34), (32, 48)], fill=(255, 255, 255, 255))
-    return img
+    """Load the packaged ICO instead of drawing a tray image at runtime."""
+    from PIL import Image
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    path = base / "assets" / "app.ico"
+    if not path.is_file():
+        path = Path(__file__).resolve().parent / "assets" / "app.ico"
+    with Image.open(path) as image:
+        return image.convert("RGBA").copy()
 
 
 def create_tray(window, on_quit):
@@ -83,6 +83,21 @@ def run():
     from edm.database import Database
     from edm.engine import DownloadManager
     from edm.bridge.api import BridgeAPI
+    from edm.ipc import IPCError, NamedPipeClient, SingleInstanceMutex
+    from edm.runtime import DesktopRuntime
+
+    mutex = SingleInstanceMutex()
+    if not mutex.acquire():
+        try:
+            client = NamedPipeClient.connect(timeout=3)
+            try:
+                client.write_message({"v": 1, "id": "instance-forward", "type": "open_app", "payload": {}})
+                client.read_message()
+            finally:
+                client.close()
+        except IPCError:
+            pass
+        return
 
     db = Database()
     config = Config(db)
@@ -100,6 +115,7 @@ def run():
         "EasyDownloadManager", ui_url(), js_api=api,
         width=1200, height=800, min_size=(960, 640))
     holder["window"] = window
+    runtime = DesktopRuntime(engine, window_getter, api)
 
     # 文件关联：前端加载完成后导入命令行传入的 .edmtask / .edmchain
     if any(a.lower().endswith((".edmtask", ".edmchain")) and os.path.isfile(a)
@@ -122,12 +138,26 @@ def run():
 
     engine.start()
     try:
+        try:
+            runtime.start()
+        except Exception as exc:
+            engine.events.emit("notification", "浏览器桥接启动失败", str(exc))
         webview.start(debug=bool(os.environ.get("EDM_DEBUG")))
     finally:
+        runtime.stop()
         engine.shutdown()
+        mutex.release()
 
 
 if __name__ == "__main__":
+    from main import is_native_host_invocation
+    if is_native_host_invocation(sys.argv):
+        from edm.config import CHROME_EXTENSION_ORIGIN
+        from edm.native_host import run_native_host
+        args = list(sys.argv)
+        if "--native-host" in args and CHROME_EXTENSION_ORIGIN not in args:
+            args.append(CHROME_EXTENSION_ORIGIN)
+        sys.exit(run_native_host(args))
     if "--selftest" in sys.argv:
         sys.exit(selftest())
     run()
