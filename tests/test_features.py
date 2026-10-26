@@ -1,13 +1,15 @@
 # -*- coding: utf-8 -*-
-"""新功能回归测试：媒体嗅探服务、按类型保存目录、隐私空间分类与会话锁。"""
-import os, sys, json, tempfile, urllib.request
+"""新功能回归测试：媒体索引、Native Messaging 协议、保存目录与隐私分类。"""
+import io, os, sys, json, tempfile, struct
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from edm.config import Config, CATEGORY_DEFAULTS
 from edm.database import Database
 from edm.engine import DownloadManager
-from edm.sniffer import SniffItem, Sniffer, SniffServer, kind_from_url, is_media_url
+from edm.sniffer import SniffItem, Sniffer, kind_from_url, is_media_url
+from edm.ipc import MessageTooLarge, decode_frame, encode_message
+from edm.native_host import ProtocolError, validate_origin, validate_request
 
 
 def _engine(tmp, sniff=False):
@@ -47,41 +49,49 @@ def test_sniffer_detection():
     assert it.is_stream and it.filename == "b.m3u8" and it.kind == "stream"
 
 
-def test_sniff_server_endpoints():
+def test_sniff_index_and_native_protocol():
     sn = Sniffer()
-    srv = SniffServer(sn, port=0)
-    assert srv.start()
-    base = f"http://127.0.0.1:{srv.bound_port}"
+    item = sn.add(SniffItem("https://x/a.mp4", kind="video"))
+    assert sn.list()[0].url == item.url
+    sn.request_download(item)
+    assert sn.take_pending()[0].url == "https://x/a.mp4"
+    # 4 字节小端长度 + UTF-8 JSON，多字节内容完整往返
+    frame = encode_message({"v": 1, "type": "hello", "文本": "测试"})
+    stream = io.BytesIO(frame)
+    assert decode_frame(stream.read)["文本"] == "测试"
+    # 超限长度头和 1 MiB 正文都必须拒绝
     try:
-        with urllib.request.urlopen(base + "/ping", timeout=5) as r:
-            assert json.load(r)["ok"]
-        req = urllib.request.Request(
-            base + "/sniff",
-            data=json.dumps({"url": "https://x/a.mp4", "kind": "video"}).encode(),
-            headers={"Content-Type": "application/json"}, method="POST")
-        with urllib.request.urlopen(req, timeout=5) as r:
-            assert json.load(r)["ok"]
-        with urllib.request.urlopen(base + "/items", timeout=5) as r:
-            items = json.load(r)["items"]
-        assert items and items[0]["url"] == "https://x/a.mp4"
-        # 非媒体资源应被拒绝
-        bad = urllib.request.Request(
-            base + "/sniff", data=json.dumps({"url": "https://x/page.html"}).encode(),
-            headers={"Content-Type": "application/json"}, method="POST")
+        decode_frame(io.BytesIO(struct.pack("<I", 1024 * 1024 + 1)).read)
+        raise AssertionError("oversize frame accepted")
+    except MessageTooLarge:
+        pass
+    try:
+        encode_message({"v": 1, "payload": "x" * (1024 * 1024)})
+        raise AssertionError("oversize message accepted")
+    except MessageTooLarge:
+        pass
+    try:
+        decode_frame(io.BytesIO(struct.pack("<I", 2) + b"[]").read)
+        raise AssertionError("non-object accepted")
+    except ValueError:
+        pass
+
+    origin = "chrome-extension://glkfnenjhhebbojbmlilgdelmmndlohn/"
+    assert validate_origin([origin])
+    assert not validate_origin(["chrome-extension://evil/", origin + "extra"])
+    request = {"v": 1, "id": "r1", "type": "hello", "payload": {}}
+    assert validate_request(request)["id"] == "r1"
+    for bad in (
+        {"v": 1, "id": "r2", "type": "shell", "payload": {}},
+        {"v": 2, "id": "r3", "type": "hello", "payload": {}},
+        {"v": 1, "id": "", "type": "hello", "payload": {}},
+        {"v": 1, "id": "r4", "type": "hello", "payload": []},
+    ):
         try:
-            urllib.request.urlopen(bad, timeout=5)
-            raise AssertionError("非媒体资源不应被接受")
-        except urllib.error.HTTPError as e:
-            assert e.code == 400
-        # 下载请求进入待处理队列
-        dl = urllib.request.Request(
-            base + "/download", data=json.dumps({"url": "https://x/a.mp4"}).encode(),
-            headers={"Content-Type": "application/json"}, method="POST")
-        urllib.request.urlopen(dl, timeout=5).read()
-        pend = sn.take_pending()
-        assert pend and pend[0].url == "https://x/a.mp4"
-    finally:
-        srv.stop()
+            validate_request(bad)
+            raise AssertionError(f"invalid request accepted: {bad}")
+        except ProtocolError:
+            pass
 
 
 def test_engine_sniff_task_and_save_dir():
@@ -122,7 +132,7 @@ def test_vault_category_and_rename():
 if __name__ == "__main__":
     test_categorizer_helpers(); print("categorizer OK")
     test_sniffer_detection(); print("sniffer detect OK")
-    test_sniff_server_endpoints(); print("sniff server OK")
+    test_sniff_index_and_native_protocol(); print("native protocol OK")
     test_engine_sniff_task_and_save_dir(); print("engine sniff task OK")
     test_vault_category_and_rename(); print("vault category OK")
     print("ALL FEATURE TESTS PASSED")

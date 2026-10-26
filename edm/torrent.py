@@ -18,6 +18,7 @@ from typing import Optional, Dict, List, Tuple, Callable
 BLOCK = 16 * 1024          # peer wire 请求块大小
 META_PIECE = 16 * 1024     # ut_metadata 元数据分片大小
 PROTO = b"BitTorrent protocol"
+MAX_TORRENT_BYTES = 32 * 1024 * 1024
 RESERVED = b"\x00" * 8
 EXT_RESERVED = b"\x00\x00\x00\x00\x00\x10\x00\x00"  # BEP 10 扩展协议位
 
@@ -90,9 +91,10 @@ class Torrent:
     """解析后的 .torrent 元数据。支持从文件或（磁力获取的）info 字典构建。"""
 
     def __init__(self, path: Optional[Path] = None, info: Optional[dict] = None,
+                 data: Optional[bytes] = None,
                  info_raw: Optional[bytes] = None, announce_list: Optional[List[str]] = None):
-        if path is not None:
-            raw = Path(path).read_bytes()
+        if path is not None or data is not None:
+            raw = Path(path).read_bytes() if path is not None else bytes(data or b"")
             try:
                 top, _ = bdecode(raw)
             except Exception as e:

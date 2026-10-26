@@ -5,12 +5,20 @@ from pathlib import Path
 # 保证以源码方式运行时模块可导入
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from edm.config import CHROME_EXTENSION_ORIGIN  # noqa: E402
+
+
+def is_native_host_invocation(argv: list[str]) -> bool:
+    if "--native-host" in argv:
+        return True
+    return any(arg == CHROME_EXTENSION_ORIGIN for arg in argv[1:])
+
 def selftest() -> int:
     """无界面自检：验证冻结产物中的关键组件（数据库/加密/下载引擎）可用。
 
     供打包后 QA 使用：EasyDownloadManager.exe --selftest
     """
-    import tempfile, threading, os, http.server, socketserver
+    import tempfile, threading, os, json, http.server, socketserver
     from pathlib import Path
     try:
         from edm.database import Database
@@ -57,6 +65,7 @@ def selftest() -> int:
             assert v2.extract(e2["id"], tmp / f"o_{level}").read_bytes() == data, f"vault {level} failed"
         # 协作模式：.edmtask 导出/导入往返
         from edm import collab, categorizer, actionchain, torrent as _tor, hls as _hls
+        from edm import aria2 as _aria2, dash as _dash
         from edm.models import ActionChain
         tf = collab.export_tasks([{"url": url, "filename": "t.bin", "save_path": str(tmp / "dl"),
                                    "threads": 4, "created_at": 0}], tmp / "x.edmtask")
@@ -101,6 +110,36 @@ def selftest() -> int:
         (tmp / "hls_out").mkdir(parents=True, exist_ok=True)
         out_ts = _hls.download_hls(m3u8_url, tmp / "hls_out" / "v", stop_event=threading.Event())
         assert Path(out_ts).stat().st_size == len(seg) * 2, "hls merge size mismatch"
+        aria_path = Path(_aria2.bundled_path())
+        assert aria_path.is_file(), "aria2c.exe is missing from the bundle"
+        import hashlib
+        assert hashlib.sha256(aria_path.read_bytes()).hexdigest().upper() == _aria2.ARIA2_SHA256
+        aria_client = _aria2.Aria2Client(cfg, fallback_dir=tmp / "aria_rpc")
+        try:
+            aria_task = {"url": url, "filename": "aria2.bin", "save_path": str(tmp / "aria_dl"),
+                         "threads": 2, "task_type": "file", "cookie": "", "referer": "",
+                         "user_agent": "edm-selftest", "proxy": "", "proxy_user": "",
+                         "proxy_pass": "", "speed_limit": 0, "extra": {}}
+            aria_out = _aria2.download(aria_task, DownloadHandle(aria_task), cfg, aria_client,
+                                       tmp / "aria_parts")
+            assert Path(aria_out).stat().st_size == len(data), "aria2 download size mismatch"
+            assert aria_task["engine"] == "aria2"
+        finally:
+            aria_client.shutdown()
+        from edm.config import extension_dir, EXTENSION_ID, CHROME_EXTENSION_ORIGIN
+        ext = extension_dir()
+        ext_manifest = json.loads((ext / "manifest.json").read_text(encoding="utf-8"))
+        assert ext_manifest.get("background", {}).get("service_worker") == "background.js"
+        assert (ext / "popup.html").is_file() and (ext / "popup.js").is_file()
+        assert CHROME_EXTENSION_ORIGIN == f"chrome-extension://{EXTENSION_ID}/"
+        from main_web import ui_url
+        assert "edm/ui/dist/index.html" in ui_url().replace(chr(92), "/"), "Web UI assets are missing"
+        dash_manifest = ('<MPD type="static" mediaPresentationDuration="PT2S"><Period>'
+                         '<AdaptationSet contentType="video" mimeType="video/mp4">'
+                         '<Representation id="v" width="1280" height="720">'
+                         '<SegmentTemplate duration="2" initialization="init.mp4" media="$Number$.m4s"/>'
+                         '</Representation></AdaptationSet></Period></MPD>')
+        assert _dash.parse_mpd(dash_manifest, url).video is not None, "DASH parser failed"
         msg = "SELFTEST OK"
     except Exception as exc:
         msg = f"SELFTEST FAILED: {exc}"
@@ -115,6 +154,9 @@ def main():
     run()
 
 if __name__ == "__main__":
+    if is_native_host_invocation(sys.argv):
+        from edm.native_host import run_native_host
+        sys.exit(run_native_host(sys.argv))
     if "--selftest" in sys.argv:
         sys.exit(selftest())
     main()

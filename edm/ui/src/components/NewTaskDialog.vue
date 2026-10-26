@@ -160,6 +160,9 @@ const more = reactive({
   user_agent: '',
   proxy: '',
   speed_limit: '',
+  priority: 0,
+  schedule_start: '',
+  schedule_stop: '',
   note: '',
   expected_hash: '',
   to_vault: false
@@ -170,6 +173,9 @@ const moreFields = [
   { key: 'user_agent', label: 'User-Agent' },
   { key: 'proxy', label: '代理' },
   { key: 'speed_limit', label: '限速 KB/s', placeholder: '0 = 不限' },
+  { key: 'priority', label: '队列优先级', placeholder: '数字越大越先下载' },
+  { key: 'schedule_start', label: '计划开始', placeholder: 'YYYY-MM-DD HH:MM，留空不限' },
+  { key: 'schedule_stop', label: '计划停止', placeholder: 'YYYY-MM-DD HH:MM，留空不限' },
   { key: 'note', label: '备注' },
   { key: 'expected_hash', label: '校验值', placeholder: 'sha256:… 或 md5:…' }
 ]
@@ -277,6 +283,9 @@ async function submit() {
     save_path: savePath.value || '',
     threads: th,
     speed_limit: parseInt(more.speed_limit, 10) || 0,
+    priority: parseInt(more.priority, 10) || 0,
+    schedule_start: more.schedule_start || '',
+    schedule_stop: more.schedule_stop || '',
     referer: more.referer || '',
     cookie: more.cookie || '',
     user_agent: more.user_agent || '',

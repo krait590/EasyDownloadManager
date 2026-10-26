@@ -1,6 +1,6 @@
 ﻿# -*- coding: utf-8 -*-
 """BitTorrent 功能测试：.torrent 解析 + peer wire 下载、磁力链接元数据获取。"""
-import os, sys, struct, threading, hashlib, socket, tempfile, urllib.parse
+import base64, os, sys, struct, threading, hashlib, socket, tempfile, urllib.parse
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -55,6 +55,7 @@ class Seed:
         self.info_hash = info_hash
         self.peer_id = b"-ED0001-" + os.urandom(12).hex().encode()[:12]
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.events = []
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.sock.bind(("127.0.0.1", 0))
         self.sock.listen(8)
@@ -70,6 +71,7 @@ class Seed:
                 continue
             except OSError:
                 return
+            self.events.append(("accept", conn.getpeername()))
             threading.Thread(target=self._handle, args=(conn,), daemon=True).start()
 
     def _handle(self, conn):
@@ -78,11 +80,21 @@ class Seed:
             hdr = _recv_exact(conn, 68)
             if hdr is None:
                 conn.close(); return
+            self.events.append(("handshake", len(hdr), hdr[:20], hdr[20:28].hex()))
+            if not hdr.startswith(b"\x13BitTorrent protocol"):
+                self.events.append(("encrypted_handshake_rejected",))
+                conn.close()
+                return
             conn.sendall(b"\x13BitTorrent protocol" + b"\x00" * 8 + self.info_hash + self.peer_id)
             nbits = (len(self.data) + self.piece_len - 1) // self.piece_len
-            bitfield = b"\xff" * (nbits // 8) + (b"\xff" if nbits % 8 else b"")
+            bitfield = bytearray((nbits + 7) // 8)
+            for index in range(nbits):
+                bitfield[index // 8] |= 1 << (7 - (index % 8))
+            bitfield = bytes(bitfield)
             _send(conn, 5, bitfield)
+            self.events.append(("bitfield", len(bitfield)))
             _send(conn, 1, b"")   # unchoke
+            self.events.append(("unchoke", 0))
             buf = b""
             while True:
                 c = conn.recv(65536)
@@ -97,6 +109,8 @@ class Seed:
                     if not msg:
                         continue
                     mid = msg[0]
+                    if mid == 6:
+                        self.events.append(("request", len(msg)))
                     if mid == 6 and len(msg) >= 13:  # request
                         index, begin, length = struct.unpack(">III", msg[1:13])
                         off = index * self.piece_len + begin
@@ -250,6 +264,7 @@ def test_engine_bt():
     tpath.write_bytes(bencode(top))
     db = Database(tmp / "c.db")
     cfg = Config(db)
+    cfg.set("aria2_enabled", False)
     engine = DownloadManager(db, cfg)
     engine.data_dir = tmp / "appdata"   # 隔离应用数据目录
     engine.start()
@@ -291,8 +306,74 @@ def test_engine_bt():
         engine.shutdown()
 
 
+def test_private_bt_metadata_and_outputs_encrypted():
+    import time as _time
+    from edm.config import Config
+    from edm.database import Database
+    from edm.engine import DownloadManager
+    from edm.models import DownloadTask
+    from edm.vault import Vault
+
+    tmp = Path(tempfile.mkdtemp())
+    data = os.urandom(PIECE)
+    info = _make_info(data)
+    info_hash = hashlib.sha1(bencode(info)).digest()
+    seed = Seed(data, PIECE, info_hash)
+    tracker = FakeTracker([("127.0.0.1", seed.port)])
+    raw_torrent = bencode({b"announce": tracker.url.encode(), b"info": info})
+
+    db = Database(tmp / "private.db")
+    cfg = Config(db)
+    cfg.set("aria2_enabled", False)
+    engine = DownloadManager(db, cfg)
+    engine.data_dir = tmp / "appdata"
+    engine.data_dir.mkdir(parents=True, exist_ok=True)
+    engine.vault = Vault(db, root=tmp / "vault")
+    engine.vault.create("pw", "aes256")
+    engine.vault.mount("pw")
+    engine.start()
+    try:
+        task = DownloadTask(url="private.torrent", filename="data.bin",
+                            save_path=str(tmp / "user-output"), to_vault=True)
+        task.task_type = "bt"
+        task.extra = {
+            "torrent_file_name": "private.torrent",
+            "torrent_data_b64": base64.b64encode(raw_torrent).decode("ascii"),
+            "idle_timeout": 30,
+        }
+        tid = engine.add_task(task)
+        assert engine.get_task(tid)["extra"].get("torrent_data_b64")
+        assert not (engine.data_dir / "torrents").exists()
+
+        deadline = _time.time() + 60
+        while _time.time() < deadline:
+            _time.sleep(0.1)
+            current = engine.get_task(tid)
+            if current is None or current["status"] in ("completed", "failed"):
+                break
+        index = {row["id"]: row for row in engine.private_index.load(refresh=True)}
+        assert index[tid]["status"] == "completed", index[tid].get("error")
+
+        assert not (engine.data_dir / "torrents").exists()
+        assert not (tmp / "user-output").exists()
+        assert not (engine.data_dir / "temp" / tid).exists()
+        for path in engine.data_dir.rglob("*"):
+            if path.is_file():
+                assert raw_torrent not in path.read_bytes()
+
+        entries = [e for e in engine.vault.list_entries()
+                   if e["display_name"] == "data.bin"]
+        assert entries
+        output = tmp / "extracted"
+        extracted = engine.vault.extract(entries[0]["id"], output)
+        assert extracted.read_bytes() == data
+    finally:
+        engine.shutdown()
+
+
 if __name__ == "__main__":
     test_torrent_file_download(); print("torrent file download OK")
     test_magnet_metadata(); print("magnet metadata OK")
     test_engine_bt(); print("engine bt OK")
+    test_private_bt_metadata_and_outputs_encrypted(); print("private bt OK")
     print("ALL TORRENT TESTS PASSED")

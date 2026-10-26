@@ -58,6 +58,18 @@ def test_add_task_without_url_fails():
     assert res["ok"] is False
 
 
+def test_add_task_detects_magnet_and_torrent_url():
+    api = _make_api()
+    magnet = "magnet:?xt=urn:btih:" + "0" * 40 + "&dn=Sample"
+    res = api.add_task({"url": magnet})
+    assert res["ok"] is True
+    task = api.engine.get_task(res["id"])
+    assert task["task_type"] == "bt"
+    assert task["filename"] == "Sample"
+    res2 = api.add_task({"url": "https://example.test/files/sample.torrent"})
+    assert api.engine.get_task(res2["id"])["task_type"] == "bt"
+
+
 def test_pause_missing_task_does_not_raise():
     api = _make_api()
     res = api.pause_task("no-such-id")
@@ -107,6 +119,24 @@ def test_add_torrent_file_invalid_input():
     res2 = api.add_torrent_file("x.torrent", base64.b64encode(b"hello world").decode())
     assert res2["ok"] is False
     assert api.list_tasks()["tasks"] == []
+
+
+def test_private_torrent_stays_out_of_appdata_and_public_views():
+    api = _make_api()
+    api.engine.vault.create("pw", "aes256")
+    api.engine.vault.mount("pw")
+    b64 = base64.b64encode(_min_torrent_bytes()).decode()
+    res = api.add_torrent_file("private.torrent", b64, to_vault=True)
+    assert res["ok"] is True
+    t = api.engine.get_task(res["id"])
+    assert t["to_vault"] is True
+    assert "torrent_path" not in t["extra"]
+    assert t["extra"]["torrent_data_b64"] == b64
+    assert not (api.engine.data_dir / "torrents").exists()
+    assert res["id"] not in [row["id"] for row in api.list_tasks()["tasks"]]
+    vault_row = api.vault_tasks()["tasks"][0]
+    assert "torrent_data_b64" not in vault_row["extra"]
+    assert vault_row["extra"]["torrent_metadata_present"] is True
 
 
 def test_import_dropped_task_edmtask_and_unsupported():

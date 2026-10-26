@@ -1,39 +1,63 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <title>EDM 媒体嗅探</title>
-  <style>
-    body { width: 420px; margin: 0; font-family: "Microsoft YaHei UI", sans-serif;
-           background: #101116; color: #e8eaf0; font-size: 13px; }
-    header { padding: 10px 12px; border-bottom: 1px solid #2a2e3a; display: flex;
-             align-items: center; gap: 8px; }
-    header b { font-size: 14px; }
-    #status { color: #98a0ae; font-size: 12px; margin-left: auto; }
-    #list { max-height: 380px; overflow-y: auto; }
-    .item { padding: 8px 12px; border-bottom: 1px solid #23262f; }
-    .name { font-weight: 600; word-break: break-all; }
-    .url { color: #6b7280; font-size: 11px; word-break: break-all; margin: 2px 0 6px; }
-    .row { display: flex; gap: 8px; align-items: center; }
-    button { background: #5b9dff; color: #fff; border: none; border-radius: 6px;
-             padding: 4px 10px; cursor: pointer; }
-    button.ghost { background: #1f222c; color: #e8eaf0; }
-    footer { padding: 8px 12px; display: flex; gap: 8px; border-top: 1px solid #2a2e3a; }
-    .empty { padding: 24px 12px; color: #6b7280; text-align: center; }
-    .tag { font-size: 11px; border: 1px solid #5b9dff; color: #5b9dff;
-           border-radius: 8px; padding: 0 6px; }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EasyDownloadManager</title>
+  <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <header>
-    <b>EDM 媒体嗅探</b>
-    <span id="status">检查中…</span>
+  <header class="topbar">
+    <div class="brand">
+      <div class="mark" aria-hidden="true"><span>↓</span></div>
+      <div>
+        <h1>EasyDownloadManager</h1>
+        <p>浏览器下载桥接</p>
+      </div>
+    </div>
+    <span id="status" class="status offline">检查中</span>
   </header>
-  <div id="list"></div>
+
+  <main>
+    <section class="tab-picker">
+      <select id="tabs" aria-label="选择标签页"></select>
+      <button id="rescan" class="icon-button" title="重新扫描当前页">↻</button>
+    </section>
+
+    <section id="page-meta" class="page-meta">
+      <span id="page-title">读取当前标签页…</span>
+      <span id="resource-count"></span>
+    </section>
+
+    <section id="best-card" class="best-card hidden">
+      <div class="section-title"><span>最佳媒体候选</span><span id="best-kind" class="kind"></span></div>
+      <strong id="best-title"></strong>
+      <small id="best-detail"></small>
+      <button id="download-best" class="primary">最佳画质一键下载</button>
+    </section>
+
+    <section class="results">
+      <div class="section-title"><span>本页资源</span><span id="result-hint"></span></div>
+      <div id="empty" class="empty hidden">本页暂未发现可下载媒体。播放视频后再刷新扫描。</div>
+      <div id="candidates" class="candidate-list"></div>
+    </section>
+
+    <details id="subtitle-panel" class="subtitle-panel">
+      <summary>字幕与音轨（默认不下载字幕）</summary>
+      <label class="check-row">
+        <input id="subtitles-enabled" type="checkbox">
+        <span>随媒体一起下载字幕</span>
+      </label>
+      <div id="subtitle-list" class="subtitle-list"></div>
+    </details>
+
+    <div id="notice" class="notice hidden" role="status"></div>
+  </main>
+
   <footer>
-    <button id="dlAll">全部下载</button>
-    <button id="clear" class="ghost">清空</button>
-    <button id="openEdm" class="ghost">打开 EDM</button>
+    <button id="open-app" class="footer-button">打开主程序</button>
+    <button id="ignore-site" class="footer-button">此页不接管</button>
+    <span class="threshold">接管阈值 <b id="min-bytes">1 MiB</b></span>
   </footer>
   <script src="popup.js"></script>
 </body>

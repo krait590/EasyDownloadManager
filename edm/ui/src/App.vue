@@ -83,6 +83,7 @@
     </main>
 
     <!-- 全局通知 -->
+    <BrowserCaptureDialog />
     <Toasts />
 
     <!-- 拖拽遮罩（仅拖拽期间显示，不拦截点击） -->
@@ -106,10 +107,11 @@
 <script setup>
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
-import { Zap, Download, CheckCircle2, Trash2, Radar, Lock, Workflow, Settings, Sun, Moon, MonitorCog, PanelLeftClose, PanelLeftOpen } from 'lucide-vue-next'
+import { Zap, Download, CheckCircle2, Trash2, Radar, Lock, Workflow, Settings, Puzzle, Sun, Moon, MonitorCog, PanelLeftClose, PanelLeftOpen } from 'lucide-vue-next'
 import { call } from './api/bridge'
 import StatusBar from './components/StatusBar.vue'
 import Toasts from './components/Toasts.vue'
+import BrowserCaptureDialog from './components/BrowserCaptureDialog.vue'
 import { useAppStore } from './stores/app'
 import { useTasksStore } from './stores/tasks'
 
@@ -214,6 +216,7 @@ const groups = computed(() => {
     {
       label: '系统',
       items: [
+        { path: '/browser', label: '浏览器集成', icon: Puzzle },
         { path: '/chains', label: '动作链', icon: Workflow },
         { path: '/settings', label: '设置', icon: Settings }
       ]

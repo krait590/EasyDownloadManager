@@ -7,6 +7,7 @@ const routes = [
   { path: '/completed', component: () => import('../views/CompletedView.vue') },
   { path: '/recycle', component: () => import('../views/RecycleView.vue') },
   { path: '/sniffer', component: () => import('../views/SnifferView.vue') },
+  { path: '/browser', component: () => import('../views/BrowserIntegrationView.vue') },
   { path: '/vault', component: () => import('../views/VaultView.vue') },
   { path: '/chains', component: () => import('../views/ChainsView.vue') },
   { path: '/settings', component: () => import('../views/SettingsView.vue') }

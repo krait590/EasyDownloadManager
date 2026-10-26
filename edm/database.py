@@ -21,7 +21,10 @@ CREATE TABLE IF NOT EXISTS tasks (
     speed REAL, eta REAL, threads_info TEXT, error TEXT,
     created_at REAL, started_at REAL, finished_at REAL,
     response_headers TEXT, snapshot_id INTEGER, task_type TEXT, extra TEXT,
-    stealth INTEGER DEFAULT 0
+    stealth INTEGER DEFAULT 0,
+    engine TEXT DEFAULT 'auto',
+    source TEXT DEFAULT 'app',
+    secrets TEXT DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS snapshots (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -69,13 +72,49 @@ class Database:
         self._migrate()
 
     def _migrate(self):
-        """轻量迁移：为旧数据库补齐新增列。"""
-        try:
-            cols = {r["name"] for r in self.query("PRAGMA table_info(vault_index)")}
-            if "category" not in cols:
-                self.execute("ALTER TABLE vault_index ADD COLUMN category TEXT")
-        except Exception:
-            pass
+        """通过 PRAGMA user_version 做增量迁移，并把旧敏感字段迁出明文列。"""
+        current = int((self.query_one("PRAGMA user_version") or {}).get("user_version", 0))
+        vault_cols = {r["name"] for r in self.query("PRAGMA table_info(vault_index)")}
+        if "category" not in vault_cols:
+            self.execute("ALTER TABLE vault_index ADD COLUMN category TEXT")
+        task_cols = {r["name"] for r in self.query("PRAGMA table_info(tasks)")}
+        additions = {
+            "stealth": "INTEGER DEFAULT 0",
+            "engine": "TEXT DEFAULT 'auto'",
+            "source": "TEXT DEFAULT 'app'",
+            "secrets": "TEXT DEFAULT ''",
+        }
+        for name, declaration in additions.items():
+            if name not in task_cols:
+                self.execute(f"ALTER TABLE tasks ADD COLUMN {name} {declaration}")
+        if current < 3:
+            self._migrate_sensitive_tasks()
+            self.execute("DELETE FROM config WHERE key='sniff_port'")
+            self.execute("PRAGMA user_version=3")
+
+    def _migrate_sensitive_tasks(self):
+        from . import security
+        rows = self.query("SELECT id,cookie,proxy_pass,extra,secrets FROM tasks")
+        for row in rows:
+            try:
+                payload = security.unprotect_json(row.get("secrets") or "")
+            except Exception:
+                payload = {}
+            try:
+                extra = json.loads(row.get("extra") or "{}")
+            except Exception:
+                extra = {}
+            headers = extra.pop("request_headers", {})
+            if row.get("cookie"):
+                payload["cookie"] = row["cookie"]
+            if row.get("proxy_pass"):
+                payload["proxy_pass"] = row["proxy_pass"]
+            if headers:
+                payload["request_headers"] = headers
+            token = security.protect_json(payload) if payload else row.get("secrets") or ""
+            if token or row.get("cookie") or row.get("proxy_pass") or headers:
+                self.execute("UPDATE tasks SET cookie='',proxy_pass='',secrets=?,extra=? WHERE id=?",
+                             (token, json.dumps(extra, ensure_ascii=False), row["id"]))
 
     def execute(self, sql, params=()):
         with self._lock:
@@ -96,20 +135,44 @@ class Database:
 
     # ---------- tasks ----------
     def save_task(self, t: Dict[str, Any]):
-        def j(v): return json.dumps(v, ensure_ascii=False) if v else ""
+        from . import security
+        def j(v):
+            return json.dumps(v, ensure_ascii=False, default=str) if v else ""
+
+        extra = dict(t.get("extra") or {})
+        request_headers = extra.pop("request_headers", {})
+        extra.pop("browser_request_headers", None)
+        extra.pop("vault_sink", None)
+        payload = {
+            "cookie": t.get("cookie", ""),
+            "proxy_pass": t.get("proxy_pass", ""),
+            "request_headers": request_headers,
+        }
+        if not any(payload.values()):
+            token = ""
+        else:
+            token = security.protect_json(payload)
         self.execute(
-            """INSERT OR REPLACE INTO tasks VALUES(
+            """INSERT OR REPLACE INTO tasks(
+               id,url,filename,save_path,threads,speed_limit,referer,cookie,user_agent,
+               proxy,proxy_user,proxy_pass,expected_hash,to_vault,vault_level,antivirus,
+               media_quality,mirror_depth,note,schedule_start,schedule_stop,priority,
+               status,total_size,downloaded,speed,eta,threads_info,error,created_at,
+               started_at,finished_at,response_headers,snapshot_id,task_type,extra,stealth,
+               engine,source,secrets)
+               VALUES(
                :id,:url,:filename,:save_path,:threads,:speed_limit,:referer,:cookie,:user_agent,
                :proxy,:proxy_user,:proxy_pass,:expected_hash,:to_vault,:vault_level,:antivirus,
                :media_quality,:mirror_depth,:note,:schedule_start,:schedule_stop,:priority,
                :status,:total_size,:downloaded,:speed,:eta,:threads_info,:error,:created_at,
-               :started_at,:finished_at,:response_headers,:snapshot_id,:task_type,:extra,:stealth)""",
+               :started_at,:finished_at,:response_headers,:snapshot_id,:task_type,:extra,:stealth,
+               :engine,:source,:secrets)""",
             {"id": t["id"], "url": t.get("url",""), "filename": t.get("filename",""),
              "save_path": t.get("save_path",""), "threads": int(t.get("threads") or 8),
              "speed_limit": int(t.get("speed_limit") or 0), "referer": t.get("referer",""),
-             "cookie": t.get("cookie",""), "user_agent": t.get("user_agent",""),
+             "cookie": "", "user_agent": t.get("user_agent",""),
              "proxy": t.get("proxy",""), "proxy_user": t.get("proxy_user",""),
-             "proxy_pass": t.get("proxy_pass",""), "expected_hash": t.get("expected_hash",""),
+             "proxy_pass": "", "expected_hash": t.get("expected_hash",""),
              "to_vault": 1 if t.get("to_vault") else 0, "vault_level": t.get("vault_level","aes128"),
              "antivirus": 1 if t.get("antivirus") else 0, "media_quality": t.get("media_quality","auto"),
              "mirror_depth": int(t.get("mirror_depth") or 2), "note": t.get("note",""),
@@ -121,27 +184,43 @@ class Database:
              "created_at": float(t.get("created_at") or 0), "started_at": t.get("started_at"),
              "finished_at": t.get("finished_at"), "response_headers": j(t.get("response_headers")),
              "snapshot_id": t.get("snapshot_id"), "task_type": t.get("task_type","file"),
-             "extra": j(t.get("extra")), "stealth": 1 if t.get("stealth") else 0})
+             "extra": j(extra), "stealth": 1 if t.get("stealth") else 0,
+             "engine": t.get("engine", "auto"), "source": t.get("source", "app"),
+             "secrets": token})
 
     def load_tasks(self, include_deleted=False) -> List[Dict[str, Any]]:
         rows = self.query("SELECT * FROM tasks ORDER BY created_at DESC")
-        out = []
-        for r in rows:
-            r["to_vault"] = bool(r["to_vault"]); r["antivirus"] = bool(r["antivirus"])
-            r["stealth"] = bool(r["stealth"])
-            r["threads_info"] = json.loads(r["threads_info"]) if r["threads_info"] else []
-            r["response_headers"] = json.loads(r["response_headers"]) if r["response_headers"] else {}
-            r["extra"] = json.loads(r["extra"]) if r["extra"] else {}
-            out.append(r)
-        return out
+        return [self._task_from_row(r) for r in rows]
 
     def get_task(self, task_id: str) -> Optional[Dict[str, Any]]:
         r = self.query_one("SELECT * FROM tasks WHERE id=?", (task_id,))
         if not r: return None
-        r["to_vault"] = bool(r["to_vault"]); r["antivirus"] = bool(r["antivirus"]); r["stealth"] = bool(r["stealth"])
+        return self._task_from_row(r)
+
+    @staticmethod
+    def _task_from_row(r: Dict[str, Any]) -> Dict[str, Any]:
+        from . import security
+        r = dict(r)
+        r["to_vault"] = bool(r["to_vault"])
+        r["antivirus"] = bool(r["antivirus"])
+        r["stealth"] = bool(r["stealth"])
         r["threads_info"] = json.loads(r["threads_info"]) if r["threads_info"] else []
         r["response_headers"] = json.loads(r["response_headers"]) if r["response_headers"] else {}
-        r["extra"] = json.loads(r["extra"]) if r["extra"] else {}
+        extra = json.loads(r["extra"]) if r["extra"] else {}
+        try:
+            payload = security.unprotect_json(r.get("secrets") or "")
+        except Exception:
+            payload = {}
+        if payload.get("cookie"):
+            r["cookie"] = payload["cookie"]
+        if payload.get("proxy_pass"):
+            r["proxy_pass"] = payload["proxy_pass"]
+        if payload.get("request_headers"):
+            extra["request_headers"] = payload["request_headers"]
+        r["extra"] = extra or {}
+        r.pop("secrets", None)
+        r["engine"] = r.get("engine") or "auto"
+        r["source"] = r.get("source") or "app"
         return r
 
     def delete_task(self, task_id: str):

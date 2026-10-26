@@ -53,6 +53,8 @@ class DownloadTask:
     media_quality: str = "auto"       # auto/1080p/720p/audio
     mirror_depth: int = 2
     note: str = ""
+    engine: str = "auto"              # auto / aria2 / internal
+    source: str = "app"               # app / browser / extension / drop
     schedule_start: str = ""          # "YYYY-MM-DD HH:MM" 或空
     schedule_stop: str = ""
     priority: int = 0
