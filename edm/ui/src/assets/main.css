@@ -1,0 +1,225 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ===== 设计令牌：浅色 ===== */
+:root {
+  --bg: #F5F6FA;
+  --card: #FFFFFF;
+  --text: #1F2430;
+  --text-dim: #8A90A2;
+  --primary: #4F6EF7;
+  --primary-grad: linear-gradient(90deg, #4F6EF7, #7C9AFF);
+  --success: #2FBD85;
+  --danger: #F2564F;
+  --border: rgba(0, 0, 0, .06);
+  --hover: rgba(0, 0, 0, .04);
+}
+
+/* ===== 设计令牌：深色 ===== */
+.dark {
+  --bg: #14161C;
+  --card: #1E2129;
+  --text: #E8EAF0;
+  --text-dim: #A9B0C0;
+  --primary: #4F6EF7;
+  --primary-grad: linear-gradient(90deg, #4F6EF7, #7C9AFF);
+  --success: #2FBD85;
+  --danger: #F2564F;
+  --border: rgba(255, 255, 255, .08);
+  --hover: rgba(255, 255, 255, .06);
+}
+
+/* ===== 全局 ===== */
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Microsoft YaHei UI', 'Segoe UI', system-ui, sans-serif;
+  font-size: 14px;
+}
+
+::selection {
+  background: var(--primary);
+  color: #fff;
+}
+
+/* 滚动条 */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(138, 144, 162, .5);
+  border-radius: 5px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--primary);
+}
+
+/* 全局键盘焦点环（按钮 / 输入框 / 导航链接） */
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.input:focus-visible,
+.select:focus-visible,
+textarea:focus-visible {
+  outline: none;
+}
+
+/* ===== 通用类 ===== */
+.card {
+  background: var(--card);
+  border-radius: 12px;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, .06);
+  border: 1px solid var(--border);
+}
+
+.glass {
+  background: rgba(255, 255, 255, .72);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+.dark .glass {
+  background: rgba(20, 22, 28, .72);
+}
+
+.btn-primary {
+  background: var(--primary-grad);
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: filter 150ms ease, transform 150ms ease;
+}
+.btn-primary:hover {
+  filter: brightness(1.05);
+}
+.btn-primary:active {
+  transform: scale(.98);
+}
+
+/* 输入框 */
+.input {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.input:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(79, 110, 247, .15);
+}
+
+/* 下拉框（appearance:none + 自定义箭头） */
+.select {
+  height: 34px;
+  padding: 0 28px 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card) url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238A90A2' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center;
+  color: var(--text);
+  font-size: 13px;
+  font-family: inherit;
+  appearance: none;
+  -webkit-appearance: none;
+  outline: none;
+  cursor: pointer;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.select:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(79, 110, 247, .15);
+}
+
+/* 筛选 chip */
+.chip {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+.chip:hover {
+  color: var(--text);
+}
+.chip.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+.chip.danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+
+/* 图标按钮 */
+.icon-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: color 150ms ease, background 150ms ease;
+}
+.icon-btn:hover {
+  color: var(--primary);
+  background: var(--hover);
+}
+.icon-btn.danger:hover {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+.icon-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* 设置页行布局 */
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 44px;
+  border-bottom: 1px solid var(--border);
+}
+.row-label {
+  width: 180px;
+  flex-shrink: 0;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+/* ===== 页面切换淡入 ===== */
+.page-fade-enter-active {
+  transition: opacity 150ms ease;
+}
+.page-fade-leave-active {
+  transition: opacity 150ms ease;
+}
+.page-fade-enter-from,
+.page-fade-leave-to {
+  opacity: 0;
+}

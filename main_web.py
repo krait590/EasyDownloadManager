@@ -1,0 +1,133 @@
+﻿"""EasyDownloadManager Web UI 入口：pywebview 窗口 + pystray 托盘。"""
+import os
+import sys
+import threading
+import urllib.parse
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from main import selftest  # noqa: E402  （--selftest 与 main.py 行为一致）
+
+import webview  # noqa: E402
+
+_NO_UI_HTML = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<title>EasyDownloadManager</title></head>
+<body style="font-family:'Microsoft YaHei UI',sans-serif;background:#111827;color:#e5e7eb;
+display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
+<div style="text-align:center;line-height:1.8">
+<h2>前端未构建</h2>
+<p>请先执行 <code style="background:#1f2937;padding:4px 8px;border-radius:4px">cd edm/ui &amp;&amp; npm run build</code></p>
+</div></body></html>"""
+
+
+def ui_url() -> str:
+    """前端地址：开发服务器 > 构建产物 > 内联提示页。"""
+    dev = os.environ.get("EDM_UI_DEV")
+    if dev:
+        return dev
+    index = Path(__file__).resolve().parent / "edm" / "ui" / "dist" / "index.html"
+    if index.exists():
+        return index.as_uri()
+    return "data:text/html," + urllib.parse.quote(_NO_UI_HTML)
+
+
+def make_tray_image():
+    """托盘图标：靛蓝圆角方块 + 白色向下箭头。"""
+    from PIL import Image, ImageDraw
+    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    draw.rounded_rectangle([2, 2, 61, 61], radius=14, fill=(79, 70, 229, 255))
+    draw.rectangle([28, 18, 36, 34], fill=(255, 255, 255, 255))
+    draw.polygon([(20, 34), (44, 34), (32, 48)], fill=(255, 255, 255, 255))
+    return img
+
+
+def create_tray(window, on_quit):
+    """在系统托盘创建图标（独立线程运行）。"""
+    import pystray
+    icon = pystray.Icon(
+        "EasyDownloadManager", make_tray_image(), "EasyDownloadManager",
+        menu=pystray.Menu(
+            pystray.MenuItem("显示主窗口", lambda: window.show()),
+            pystray.MenuItem("退出", lambda: on_quit(icon)),
+        ))
+    threading.Thread(target=icon.run, daemon=True).start()
+    return icon
+
+
+def _import_assoc_files(engine):
+    """文件关联：双击 .edmtask / .edmchain 打开时自动导入，结果以 toast 通知前端。"""
+    from edm import collab
+    for arg in sys.argv[1:]:
+        low = arg.lower()
+        if not (low.endswith((".edmtask", ".edmchain")) and os.path.isfile(arg)):
+            continue
+        try:
+            if low.endswith(".edmtask"):
+                tasks = collab.import_tasks(Path(arg))
+                for t in tasks:
+                    engine.add_task(t)
+                engine.events.emit("notification", "导入完成", f"已从文件导入 {len(tasks)} 个任务")
+            else:
+                c = collab.import_chain(Path(arg))
+                engine.db.save_chain({"name": c.name, "trigger": c.trigger,
+                                      "conditions": c.conditions, "actions": c.actions})
+                engine.events.emit("notification", "导入完成", f"已导入动作链「{c.name}」")
+        except Exception as e:
+            engine.events.emit("notification", "导入失败", str(e))
+
+
+def run():
+    from edm.config import Config
+    from edm.database import Database
+    from edm.engine import DownloadManager
+    from edm.bridge.api import BridgeAPI
+
+    db = Database()
+    config = Config(db)
+    engine = DownloadManager(db, config)
+
+    holder = {}
+
+    def window_getter():
+        return holder.get("window")
+
+    api = BridgeAPI(engine, window_getter)
+    api.bind_events()
+
+    window = webview.create_window(
+        "EasyDownloadManager", ui_url(), js_api=api,
+        width=1200, height=800, min_size=(960, 640))
+    holder["window"] = window
+
+    # 文件关联：前端加载完成后导入命令行传入的 .edmtask / .edmchain
+    if any(a.lower().endswith((".edmtask", ".edmchain")) and os.path.isfile(a)
+           for a in sys.argv[1:]):
+        window.events.loaded += lambda: threading.Thread(
+            target=_import_assoc_files, args=(engine,), daemon=True).start()
+
+    tray = None
+    if not config.get("tray_icon_hidden", False):
+        tray = create_tray(window, lambda icon: (icon.stop(), window.destroy()))
+
+    def on_closing():
+        # 有托盘时关闭按钮只隐藏窗口，退出由托盘菜单触发
+        if tray is not None:
+            window.hide()
+            return False
+        return True
+
+    window.events.closing += on_closing
+
+    engine.start()
+    try:
+        webview.start(debug=bool(os.environ.get("EDM_DEBUG")))
+    finally:
+        engine.shutdown()
+
+
+if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        sys.exit(selftest())
+    run()

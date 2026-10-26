@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>EDM 媒体嗅探</title>
+  <style>
+    body { width: 420px; margin: 0; font-family: "Microsoft YaHei UI", sans-serif;
+           background: #101116; color: #e8eaf0; font-size: 13px; }
+    header { padding: 10px 12px; border-bottom: 1px solid #2a2e3a; display: flex;
+             align-items: center; gap: 8px; }
+    header b { font-size: 14px; }
+    #status { color: #98a0ae; font-size: 12px; margin-left: auto; }
+    #list { max-height: 380px; overflow-y: auto; }
+    .item { padding: 8px 12px; border-bottom: 1px solid #23262f; }
+    .name { font-weight: 600; word-break: break-all; }
+    .url { color: #6b7280; font-size: 11px; word-break: break-all; margin: 2px 0 6px; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    button { background: #5b9dff; color: #fff; border: none; border-radius: 6px;
+             padding: 4px 10px; cursor: pointer; }
+    button.ghost { background: #1f222c; color: #e8eaf0; }
+    footer { padding: 8px 12px; display: flex; gap: 8px; border-top: 1px solid #2a2e3a; }
+    .empty { padding: 24px 12px; color: #6b7280; text-align: center; }
+    .tag { font-size: 11px; border: 1px solid #5b9dff; color: #5b9dff;
+           border-radius: 8px; padding: 0 6px; }
+  </style>
+</head>
+<body>
+  <header>
+    <b>EDM 媒体嗅探</b>
+    <span id="status">检查中…</span>
+  </header>
+  <div id="list"></div>
+  <footer>
+    <button id="dlAll">全部下载</button>
+    <button id="clear" class="ghost">清空</button>
+    <button id="openEdm" class="ghost">打开 EDM</button>
+  </footer>
+  <script src="popup.js"></script>
+</body>
+</html>
