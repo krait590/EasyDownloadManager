@@ -96,6 +96,17 @@ function mockCall(method, args) {
       return { ok: true, count: 1 }
     case 'open_extension_dir':
       return { ok: true, path: 'C:/Users/dev/AppData/Roaming/EDM/extension' }
+    case 'link_status':
+      return { ok: true, enabled: true, running: true, deviceId: 'mock-pc', name: '我的电脑', port: 42990 }
+    case 'link_devices':
+      return { ok: true, devices: {
+        'mock-phone': { name: '我的手机', clipboard_send: true, clipboard_receive: true,
+                        file_receive_mode: 'ask', save_dir: '' }
+      }, peers: [{ deviceId: 'mock-phone', name: '我的手机', os: 'android', paired: true }] }
+    case 'link_pending_offers':
+      return { ok: true, offers: [] }
+    case 'link_pending_pairs':
+      return { ok: true, pairs: [] }
     default:
       return { ok: true }
   }

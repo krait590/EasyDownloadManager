@@ -106,7 +106,7 @@
 <script setup>
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
-import { Zap, Download, CheckCircle2, Trash2, Radar, Lock, Workflow, Settings, Sun, Moon, MonitorCog, PanelLeftClose, PanelLeftOpen } from 'lucide-vue-next'
+import { Zap, Download, CheckCircle2, Trash2, Radar, Lock, Workflow, Settings, Sun, Moon, MonitorCog, PanelLeftClose, PanelLeftOpen, Smartphone } from 'lucide-vue-next'
 import { call } from './api/bridge'
 import StatusBar from './components/StatusBar.vue'
 import Toasts from './components/Toasts.vue'
@@ -195,7 +195,8 @@ function onDrop(e) {
 
 const groups = computed(() => {
   const resourceItems = [
-    { path: '/sniffer', label: '资源嗅探', icon: Radar }
+    { path: '/sniffer', label: '资源嗅探', icon: Radar },
+    { path: '/link', label: '设备互联', icon: Smartphone }
   ]
   // 隐私空间入口显示规则：always 常驻；logo 仅唤出后显示；settings 不显示（入口移到设置页）
   const showVault = store.vaultEntryMode === 'always' ||

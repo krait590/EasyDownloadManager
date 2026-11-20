@@ -118,6 +118,24 @@
         </div>
       </div>
 
+      <!-- 设备互联 -->
+      <div id="sec-link" class="card" style="padding: 18px 20px">
+        <div class="font-semibold" style="font-size: 14px">设备互联</div>
+        <div class="row">
+          <div class="row-label">局域网互传</div>
+          <Toggle :checked="!!cfg.link_enabled" @update:checked="onLinkEnabled" />
+        </div>
+        <div class="row">
+          <div class="row-label">本机名称</div>
+          <input v-model="cfg.link_name" class="input" style="max-width: 260px"
+                 placeholder="我的电脑" @change="onLinkName" />
+        </div>
+        <div class="row">
+          <div class="row-label">设备与传输设置</div>
+          <RouterLink to="/link" class="link-open">打开设备互联页面 →</RouterLink>
+        </div>
+      </div>
+
       <!-- 通知与完成后 -->
       <div id="sec-power" class="card" style="padding: 18px 20px">
         <div class="font-semibold" style="font-size: 14px">通知与完成后</div>
@@ -233,6 +251,7 @@
 
 <script setup>
 import { ref, reactive, onMounted, onUnmounted } from 'vue'
+import { RouterLink } from 'vue-router'
 import { FolderOpen, AlertTriangle } from 'lucide-vue-next'
 import { call } from '../api/bridge'
 import { useAppStore } from '../stores/app'
@@ -248,16 +267,27 @@ const cfg = reactive({
   proxy: '', proxy_user: '', proxy_pass: '', user_agent: '',
   after_all_complete: 'none', snapshot_enabled: false, antivirus_scan: false,
   vault_enabled: false, vault_level: 'aes128', stealth_mode: false,
-  sniff_enabled: true, sniff_port: 8765, tray_icon_hidden: false
+  sniff_enabled: true, sniff_port: 8765, tray_icon_hidden: false,
+  link_enabled: true, link_name: ''
 })
 
 const sections = [
   { id: 'general', label: '常规' },
   { id: 'download', label: '下载' },
   { id: 'connection', label: '连接' },
+  { id: 'link', label: '设备互联' },
   { id: 'power', label: '通知与完成后' },
   { id: 'advanced', label: '高级' }
 ]
+
+async function onLinkEnabled(v) {
+  cfg.link_enabled = v
+  await call('link_set_enabled', v)
+}
+
+async function onLinkName() {
+  await call('link_set_name', cfg.link_name)
+}
 
 // ---------- 保存：统一走 flashSaved（1.2s 合并），lastChange 支持撤销 ----------
 let lastChange = null        // { key, oldValue }，仅对最近一次修改生效
@@ -419,6 +449,8 @@ onUnmounted(() => {
 .font-semibold {
   margin-bottom: 10px;
 }
+.link-open { font-size: 13px; color: var(--primary); text-decoration: none; }
+.link-open:hover { text-decoration: underline; }
 .input.num { width: 120px; }
 .hint-saved {
   font-size: 12px;
