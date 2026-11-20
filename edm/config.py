@@ -99,6 +99,13 @@ DEFAULT_CONFIG = {
     "predict_enabled": True,
     "theme": "dark",                 # dark / light
     "detail_panel_visible": False,    # 下载页下方详情面板是否展开
+    # ---- 设备互联（ADM Link）----
+    "link_enabled": True,             # 局域网设备互联总开关
+    "link_name": "",                  # 本机显示名（空 = 计算机名）
+    "link_port": 42990,               # 互联服务端口（占用自动 +1）
+    "link_device_id": "",             # 首次启动生成的 UUID
+    "link_fp": "",                    # 设备指纹
+    "link_devices": {},               # 已配对设备与每设备策略
 }
 
 class Config:

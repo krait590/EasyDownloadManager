@@ -132,6 +132,9 @@ class DownloadHandle:
         if t.get("user_agent"): h["User-Agent"] = t["user_agent"]
         if t.get("referer"): h["Referer"] = t["referer"]
         if t.get("cookie"): h["Cookie"] = t["cookie"]
+        extra_headers = (t.get("extra") or {}).get("headers") or {}
+        for k, v in extra_headers.items():
+            h[str(k)] = str(v)
         return h
 
     def proxy_args(self) -> dict:
