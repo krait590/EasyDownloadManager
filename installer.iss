@@ -1,7 +1,7 @@
 ﻿; EasyDownloadManager 一键安装包脚本（Inno Setup 6）
 ; 构建：先运行 build.bat 生成 dist\EasyDownloadManager.exe，再运行 build_installer.bat
 #define AppName "EasyDownloadManager"
-#define AppVersion "2.3.0"
+#define AppVersion "2.4.0"
 #define AppPublisher "EDM"
 
 [Setup]
@@ -50,6 +50,13 @@ Root: HKCU; Subkey: "Software\Classes\.edmchain"; ValueType: string; ValueData: 
 Root: HKCU; Subkey: "Software\Classes\EDM.ChainFile"; ValueType: string; ValueData: "EDM 动作链模板"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\EDM.ChainFile\DefaultIcon"; ValueType: string; ValueData: "{app}\EasyDownloadManager.exe,0"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\EDM.ChainFile\shell\open\command"; ValueType: string; ValueData: """{app}\EasyDownloadManager.exe"" ""%1"""; Flags: uninsdeletekey
+; 右键“发送到手机”：文件与文件夹（Win11 在“显示更多选项”里）
+Root: HKCU; Subkey: "Software\Classes\*\shell\EDMSendTo"; ValueType: string; ValueName: "MUIVerb"; ValueData: "发送到手机 (EDM)"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\*\shell\EDMSendTo"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\EasyDownloadManager.exe,0"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\*\shell\EDMSendTo\command"; ValueType: string; ValueData: """{app}\EasyDownloadManager.exe"" --send-to ""%1"""; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\EDMSendTo"; ValueType: string; ValueName: "MUIVerb"; ValueData: "发送到手机 (EDM)"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\EDMSendTo"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\EasyDownloadManager.exe,0"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\EDMSendTo\command"; ValueType: string; ValueData: """{app}\EasyDownloadManager.exe"" --send-to ""%1"""; Flags: uninsdeletekey
 
 [Run]
 Filename: "{app}\EasyDownloadManager.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent

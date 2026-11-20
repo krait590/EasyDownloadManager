@@ -119,7 +119,15 @@ def _send_to_main(argv):
     """右键“发送到手机”入口：转交给已运行的主实例（127.0.0.1 嗅探端口）。"""
     import json
     import urllib.request
-    paths = [a for a in argv if not a.startswith("--") and os.path.exists(a)]
+    paths = []
+    for a in argv:
+        if a.startswith("--") or not os.path.exists(a):
+            continue
+        if os.path.isdir(a):
+            for root, _dirs, files in os.walk(a):
+                paths.extend(os.path.join(root, f) for f in files)
+        else:
+            paths.append(a)
     if not paths:
         return 1
     port = 8765

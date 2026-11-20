@@ -143,8 +143,15 @@ def run():
 
     # 右键“发送到手机”冷启动：主实例未运行时带 --send-to 参数进来
     if "--send-to" in sys.argv:
-        sendto_paths = [a for a in sys.argv[1:]
-                        if not a.startswith("--") and os.path.isfile(a)]
+        sendto_paths = []
+        for a in sys.argv[1:]:
+            if a.startswith("--") or not os.path.exists(a):
+                continue
+            if os.path.isdir(a):
+                for root, _dirs, files in os.walk(a):
+                    sendto_paths.extend(os.path.join(root, f) for f in files)
+            else:
+                sendto_paths.append(a)
         if sendto_paths:
             window.events.loaded += lambda: threading.Thread(
                 target=_handle_sendto, args=(link, engine, sendto_paths),

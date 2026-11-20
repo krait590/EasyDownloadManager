@@ -2,7 +2,7 @@ import os, json, shutil, platform
 from pathlib import Path
 
 APP_NAME = "EasyDownloadManager"
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.4.0"
 
 def data_dir() -> Path:
     """应用数据目录（跨平台）。"""
