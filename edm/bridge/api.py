@@ -580,6 +580,81 @@ class BridgeAPI:
         import pyperclip
         return {"ok": True, "text": pyperclip.paste()}
 
+    # ---------- 设备互联（ADM Link） ----------
+    def _link(self):
+        mgr = getattr(self.engine, "link_manager", None)
+        if mgr is None:
+            raise RuntimeError("设备互联未启用")
+        return mgr
+
+    @_safe
+    def link_status(self) -> dict:
+        return {"ok": True, **self._link().status()}
+
+    @_safe
+    def link_devices(self) -> dict:
+        mgr = self._link()
+        return {"ok": True, "devices": mgr.devices(), "peers": mgr.peers()}
+
+    @_safe
+    def link_set_enabled(self, enabled: bool) -> dict:
+        self.engine.config.set("link_enabled", bool(enabled))
+        self._link().restart()
+        self.engine.events.emit("config_changed")
+        return {"ok": True}
+
+    @_safe
+    def link_set_name(self, name: str) -> dict:
+        self.engine.config.set("link_name", str(name).strip()[:40])
+        self._link().restart()
+        return {"ok": True}
+
+    @_safe
+    def link_pair_start(self, device_id: str) -> dict:
+        return self._link().pair_start(device_id)
+
+    @_safe
+    def link_pending_pairs(self) -> dict:
+        return {"ok": True, "pairs": self._link().pending_pairs()}
+
+    @_safe
+    def link_pair_respond(self, req_id: str, allow: bool) -> dict:
+        return self._link().respond_pair(req_id, bool(allow))
+
+    @_safe
+    def link_set_policy(self, device_id: str, policy: dict) -> dict:
+        return self._link().set_policy(device_id, **(policy or {}))
+
+    @_safe
+    def link_remove_device(self, device_id: str) -> dict:
+        return self._link().remove(device_id)
+
+    @_safe
+    def link_send_clipboard(self) -> dict:
+        return self._link().send_clipboard_now()
+
+    @_safe
+    def link_send_files(self, paths: list, device_id: str = "") -> dict:
+        return self._link().send_files(list(paths or []), device_id or None)
+
+    @_safe
+    def link_pick_and_send(self, device_id: str = "") -> dict:
+        win = self._window()
+        if win is None:
+            return {"ok": False, "error": "窗口不可用"}
+        res = win.create_file_dialog(webview.OPEN_DIALOG, allow_multiple=True)
+        if not res:
+            return {"ok": True, "cancelled": True}
+        return self._link().send_files(list(res), device_id or None)
+
+    @_safe
+    def link_pending_offers(self) -> dict:
+        return {"ok": True, "offers": self._link().pending_offers()}
+
+    @_safe
+    def link_respond_offer(self, transfer_id: str, accept: bool, save_dir: str = "") -> dict:
+        return self._link().respond_offer(transfer_id, bool(accept), save_dir or None)
+
     # ---------- 事件推送 ----------
     def bind_events(self):
         """订阅引擎事件并推送到前端 window.EDM.emit(name, payload)。"""
@@ -596,3 +671,12 @@ class BridgeAPI:
         bus.on("vault_changed", lambda: self._push("vault_changed", {}))
         bus.on("config_changed", lambda: self._push("config_changed", {}))
         bus.on("sniff_changed", lambda: self._push("sniff_changed", {}))
+        for name in ("link_devices_changed", "link_peers_changed", "link_pairs_changed",
+                     "link_offers_changed"):
+            bus.on(name, lambda n=name: self._push(n, {}))
+        bus.on("link_pair_request", lambda entry: self._push("link_pair_request", dict(entry)))
+        bus.on("link_offer", lambda entry: self._push("link_offer", dict(entry)))
+        bus.on("link_clipboard_received",
+               lambda data: self._push("link_clipboard_received", dict(data)))
+        bus.on("link_sendto_request",
+               lambda data: self._push("link_sendto_request", dict(data)))

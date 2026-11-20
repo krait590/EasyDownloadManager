@@ -102,11 +102,33 @@ class DownloadManager:
             return True
         port = int(self.config.get("sniff_port", 8765) or 8765)
         srv = sniffer_mod.SniffServer(self.sniffer, port=port)
+        srv.download_handler = self._sniff_download_handler
+        srv.sendto_handler = getattr(self, "link_sendto_handler", None)
         if not srv.start():
             self._sniff_server = None
             return False
         self._sniff_server = srv
         return True
+
+    def _sniff_download_handler(self, data: dict) -> dict:
+        """扩展 /download 直接入引擎（含浏览器捕获的普通文件）。"""
+        try:
+            url = (data.get("url") or "").strip()
+            if not url.lower().startswith(("http://", "https://")):
+                return {"ok": False, "error": "invalid url"}
+            filename = data.get("filename") or ""
+            task = DownloadTask(
+                url=url, filename=filename or None,
+                threads=int(self.config.get("default_threads", 8)),
+                referer=data.get("referer", "") or data.get("page_url", ""),
+                cookie=data.get("cookie", ""),
+                user_agent=data.get("user_agent", "") or self.config.get("user_agent", ""),
+                extra={"sniffed": True, "sniff_page": data.get("page_url", ""),
+                       "sniff_kind": data.get("kind", ""), "source": data.get("source", "")})
+            task_id = self.add_task(task)
+            return {"ok": True, "taskId": task_id}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
 
     def stop_sniffer(self):
         if self._sniff_server:

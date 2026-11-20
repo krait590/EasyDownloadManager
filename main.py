@@ -114,7 +114,39 @@ def main():
     from main_web import run
     run()
 
+
+def _send_to_main(argv):
+    """右键“发送到手机”入口：转交给已运行的主实例（127.0.0.1 嗅探端口）。"""
+    import json
+    import urllib.request
+    paths = [a for a in argv if not a.startswith("--") and os.path.exists(a)]
+    if not paths:
+        return 1
+    port = 8765
+    try:
+        from edm.config import Config
+        from edm.database import Database
+        port = int(Config(Database()).get("sniff_port", 8765) or 8765)
+    except Exception:
+        pass
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/send-to",
+        data=json.dumps({"paths": paths}).encode("utf-8"),
+        headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            body = json.loads(resp.read() or b"{}")
+            return 0 if body.get("ok") else 1
+    except Exception:
+        # 主实例未运行：正常启动并带上参数，由启动流程处理
+        from main_web import run
+        run()
+        return 0
+
+
 if __name__ == "__main__":
     if "--selftest" in sys.argv:
         sys.exit(selftest())
+    if "--send-to" in sys.argv:
+        sys.exit(_send_to_main(sys.argv[1:]))
     main()

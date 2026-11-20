@@ -264,11 +264,30 @@ class _Handler(BaseHTTPRequestHandler):
             if item is None:
                 item = self._make_item(data)
             if item is None:
+                # 浏览器捕获的普通文件（非媒体）也允许直接下载
+                url = (data.get("url") or "").strip()
+                handler = getattr(self.server, "download_handler", None)
+                if handler and url.lower().startswith(("http://", "https://")):
+                    result = handler(data)
+                    self._json(result if isinstance(result, dict) else {"ok": True})
+                    return
                 self._json({"ok": False, "error": "未找到资源"}, 404)
                 return
             saved = sniffer.add(item)
-            sniffer.request_download(saved)
+            handler = getattr(self.server, "download_handler", None)
+            if handler:
+                handler(saved.to_dict())
+            else:
+                sniffer.request_download(saved)
             self._json({"ok": True, "item": saved.to_dict()})
+        elif path == "/send-to":
+            handler = getattr(self.server, "sendto_handler", None)
+            paths = [p for p in (data.get("paths") or []) if isinstance(p, str)]
+            if handler is None:
+                self._json({"ok": False, "error": "send-to unavailable"}, 503)
+                return
+            result = handler(paths)
+            self._json(result if isinstance(result, dict) else {"ok": True})
         elif path == "/clear":
             sniffer.clear()
             self._json({"ok": True})
@@ -300,6 +319,9 @@ class SniffServer:
         self.port = int(port)
         self._httpd: Optional[ThreadingHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
+        # 注入回调：download_handler(item_dict) 直接入引擎；sendto_handler(paths) 处理右键发送
+        self.download_handler = None
+        self.sendto_handler = None
 
     @property
     def running(self) -> bool:
@@ -325,6 +347,8 @@ class SniffServer:
             return False
         httpd.daemon_threads = True
         httpd.sniffer = self.sniffer  # type: ignore[attr-defined]
+        httpd.download_handler = self.download_handler  # type: ignore[attr-defined]
+        httpd.sendto_handler = self.sendto_handler  # type: ignore[attr-defined]
         self._httpd = httpd
         self._thread = threading.Thread(target=httpd.serve_forever, daemon=True)
         self._thread.start()
