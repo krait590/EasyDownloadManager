@@ -121,3 +121,93 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
   })();
   return true;
 });
+
+// ---------- 浏览器下载接管（可选，默认关闭） ----------
+// 模式参考 aria2-integration：onCreated 捕获 → 过滤 → cancel+erase → 带 Cookie/Referer 交给 EDM。
+const CAPTURE_DEFAULTS = {
+  captureDownloads: false,
+  captureMinSizeMB: 0,
+  captureExcludedSites: ""
+};
+
+async function captureSettings() {
+  const data = await chrome.storage.local.get(CAPTURE_DEFAULTS);
+  return Object.assign({}, CAPTURE_DEFAULTS, data);
+}
+
+function shouldCapture(item, settings) {
+  if (!settings.captureDownloads) return false;
+  const url = item.url || "";
+  if (/^(blob|data|file):/i.test(url)) return false;
+  if (!/^https?:/i.test(url)) return false;
+  const minBytes = (Number(settings.captureMinSizeMB) || 0) * 1024 * 1024;
+  if (minBytes > 0 && item.totalBytes > 0 && item.totalBytes < minBytes) return false;
+  const excluded = (settings.captureExcludedSites || "")
+    .split(/[\n,]/).map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean);
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    const refHost = item.referrer ? new URL(item.referrer).hostname.toLowerCase() : "";
+    for (const s of excluded) {
+      if (host.includes(s) || (refHost && refHost.includes(s))) return false;
+    }
+  } catch (e) { return false; }
+  return true;
+}
+
+async function cookieHeaderFor(url) {
+  try {
+    const cookies = await chrome.cookies.getAll({ url: url });
+    return cookies.map(function (c) { return c.name + "=" + c.value; }).join("; ");
+  } catch (e) { return ""; }
+}
+
+async function removeBrowserDownload(id) {
+  try { await chrome.downloads.cancel(id); } catch (e) {}
+  try { await chrome.downloads.removeFile(id); } catch (e) {}
+  try { await chrome.downloads.erase({ id: id }); } catch (e) {}
+}
+
+chrome.downloads.onCreated.addListener(function (item) {
+  (async function () {
+    const settings = await captureSettings();
+    if (!shouldCapture(item, settings)) return;
+    const referer = item.referrer || "";
+    const cookie = await cookieHeaderFor(item.url);
+    const filename = (item.filename || "").split(/[\\/]/).pop() || filenameOf(item.url);
+    try {
+      const resp = await fetch(EDM_BASE + "/download", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: item.url,
+          filename: filename,
+          mime: item.mime || "",
+          size: item.totalBytes > 0 ? item.totalBytes : 0,
+          page_url: referer,
+          referer: referer,
+          cookie: cookie,
+          user_agent: navigator.userAgent,
+          source: "capture"
+        })
+      });
+      const body = await resp.json();
+      if (body && body.ok) {
+        await removeBrowserDownload(item.id);
+      }
+      // EDM 未运行/拒绝时保留浏览器原下载，用户无感
+    } catch (e) { /* EDM 未运行：不拦截 */ }
+  })();
+});
+
+chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
+  if (msg.type === "capture_get") {
+    captureSettings().then(function (s) { sendResponse({ ok: true, settings: s }); });
+    return true;
+  }
+  if (msg.type === "capture_set") {
+    chrome.storage.local.set(msg.settings || {}).then(function () {
+      sendResponse({ ok: true });
+    });
+    return true;
+  }
+});

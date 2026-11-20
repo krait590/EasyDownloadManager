@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "EDM 媒体嗅探",
-  "version": "2.0.0",
-  "description": "嗅探网页中的视频/音频/图片/流媒体资源，一键发送到 EasyDownloadManager 下载（m3u8 自动转 MP4）。",
-  "permissions": ["webRequest", "storage", "tabs"],
+  "version": "2.1.0",
+  "description": "嗅探网页媒体资源并发送到 EasyDownloadManager；可选接管浏览器下载，交给 EDM 高速下载。",
+  "permissions": ["webRequest", "storage", "tabs", "downloads", "cookies"],
   "host_permissions": ["<all_urls>", "http://127.0.0.1/*", "http://localhost/*"],
   "background": { "service_worker": "background.js" },
   "action": { "default_popup": "popup.html", "default_title": "EDM 媒体嗅探" }

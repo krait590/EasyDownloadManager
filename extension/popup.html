@@ -22,6 +22,12 @@
     .empty { padding: 24px 12px; color: #6b7280; text-align: center; }
     .tag { font-size: 11px; border: 1px solid #5b9dff; color: #5b9dff;
            border-radius: 8px; padding: 0 6px; }
+    #capture { padding: 8px 12px; border-bottom: 1px solid #2a2e3a;
+               display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    #capture label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+    #capture input[type="number"] { width: 56px; background: #1f222c; color: #e8eaf0;
+               border: 1px solid #2a2e3a; border-radius: 4px; padding: 2px 6px; }
+    #capture .hint { color: #6b7280; font-size: 11px; }
   </style>
 </head>
 <body>
@@ -29,6 +35,12 @@
     <b>EDM 媒体嗅探</b>
     <span id="status">检查中…</span>
   </header>
+  <div id="capture">
+    <label><input type="checkbox" id="captureToggle"> 接管浏览器下载</label>
+    <span class="hint">大于</span>
+    <input type="number" id="captureMin" min="0" step="1" value="0">
+    <span class="hint">MB 的下载交给 EDM</span>
+  </div>
   <div id="list"></div>
   <footer>
     <button id="dlAll">全部下载</button>
