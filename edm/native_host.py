@@ -19,6 +19,7 @@ PROTOCOL_VERSION = 1
 ALLOWED_TYPES = {
     "hello", "open_app", "browser_capture", "browser_decision",
     "media_download", "rules_get", "rules_set", "components_status",
+    "send_to",
 }
 
 

@@ -109,6 +109,16 @@ select {
   padding: 9px 10px; margin: 8px 0;
 }
 .subtitle-panel summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.capture-settings {
+  border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
+  padding: 4px 10px 9px; margin: 8px 0;
+}
+.capture-settings .check-row { margin: 6px 0 4px; }
+.capture-threshold { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; }
+.capture-threshold input {
+  width: 56px; background: var(--panel-2); color: var(--text);
+  border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px;
+}
 .check-row { display: flex; align-items: center; gap: 7px; margin: 10px 0 5px; }
 .subtitle-list { display: grid; gap: 5px; max-height: 100px; overflow-y: auto; }
 .subtitle-list label { color: var(--muted); font-size: 11px; display: flex; gap: 6px; align-items: center; }

@@ -43,15 +43,23 @@ def make_tray_image():
         return image.convert("RGBA").copy()
 
 
-def create_tray(window, on_quit):
+def create_tray(window, on_quit, link_manager=None):
     """在系统托盘创建图标（独立线程运行）。"""
     import pystray
+    items = [pystray.MenuItem("显示主窗口", lambda: window.show())]
+    if link_manager is not None:
+        def send_clipboard():
+            result = link_manager.send_clipboard_now()
+            title = "已发送剪贴板" if result.get("ok") else "发送失败"
+            try:
+                icon.notify(result.get("error", "内容已推送到手机"), title)
+            except Exception:
+                pass
+        items.append(pystray.MenuItem("发送剪贴板到手机", send_clipboard))
+    items.append(pystray.MenuItem("退出", lambda: on_quit(icon)))
     icon = pystray.Icon(
         "EasyDownloadManager", make_tray_image(), "EasyDownloadManager",
-        menu=pystray.Menu(
-            pystray.MenuItem("显示主窗口", lambda: window.show()),
-            pystray.MenuItem("退出", lambda: on_quit(icon)),
-        ))
+        menu=pystray.Menu(*items))
     threading.Thread(target=icon.run, daemon=True).start()
     return icon
 
@@ -78,6 +86,20 @@ def _import_assoc_files(engine):
             engine.events.emit("notification", "导入失败", str(e))
 
 
+def _sendto_paths_from_argv(argv):
+    """收集右键「发送到手机」传入的文件/目录参数（目录展开为文件列表）。"""
+    paths = []
+    for a in argv:
+        if a.startswith("--") or not os.path.exists(a):
+            continue
+        if os.path.isdir(a):
+            for root, _dirs, files in os.walk(a):
+                paths.extend(os.path.join(root, f) for f in files)
+        else:
+            paths.append(a)
+    return paths
+
+
 def run():
     from edm.config import Config
     from edm.database import Database
@@ -85,13 +107,22 @@ def run():
     from edm.bridge.api import BridgeAPI
     from edm.ipc import IPCError, NamedPipeClient, SingleInstanceMutex
     from edm.runtime import DesktopRuntime
+    from edm.link.manager import LinkManager
 
     mutex = SingleInstanceMutex()
     if not mutex.acquire():
+        forward_type = "open_app"
+        payload = {}
+        if "--send-to" in sys.argv:
+            paths = _sendto_paths_from_argv(sys.argv[1:])
+            if paths:
+                forward_type = "send_to"
+                payload = {"paths": paths}
         try:
             client = NamedPipeClient.connect(timeout=3)
             try:
-                client.write_message({"v": 1, "id": "instance-forward", "type": "open_app", "payload": {}})
+                client.write_message({"v": 1, "id": "instance-forward",
+                                      "type": forward_type, "payload": payload})
                 client.read_message()
             finally:
                 client.close()
@@ -111,6 +142,31 @@ def run():
     api = BridgeAPI(engine, window_getter)
     api.bind_events()
 
+    # 设备互联：剪贴板同步 + 文件互传（右键“发送到手机”经 /send-to 转交到这里）
+    link = LinkManager(engine, config, emit=engine.events.emit)
+    engine.link_manager = link
+    engine.link_sendto_handler = lambda paths: _handle_sendto(link, engine, paths)
+    if engine.sniff_running():
+        engine.stop_sniffer()
+        engine.start_sniffer()
+
+    def _handle_sendto(mgr, eng, paths):
+        files = [p for p in paths if os.path.isfile(p)]
+        if not files:
+            return {"ok": False, "error": "没有可发送的文件"}
+        paired = mgr.devices()
+        if len(paired) == 1:
+            return mgr.send_files(files, next(iter(paired)))
+        # 多设备/未配对：进主窗口让用户选设备
+        eng.events.emit("link_sendto_request", {"paths": files})
+        try:
+            win = holder.get("window")
+            if win:
+                win.show()
+        except Exception:
+            pass
+        return {"ok": True, "pending": True}
+
     window = webview.create_window(
         "EasyDownloadManager", ui_url(), js_api=api,
         width=1200, height=800, min_size=(960, 640))
@@ -123,9 +179,18 @@ def run():
         window.events.loaded += lambda: threading.Thread(
             target=_import_assoc_files, args=(engine,), daemon=True).start()
 
+    # 右键“发送到手机”冷启动：主实例未运行时带 --send-to 参数进来
+    if "--send-to" in sys.argv:
+        sendto_paths = _sendto_paths_from_argv(sys.argv[1:])
+        if sendto_paths:
+            window.events.loaded += lambda: threading.Thread(
+                target=_handle_sendto, args=(link, engine, sendto_paths),
+                daemon=True).start()
+
     tray = None
     if not config.get("tray_icon_hidden", False):
-        tray = create_tray(window, lambda icon: (icon.stop(), window.destroy()))
+        tray = create_tray(window, lambda icon: (icon.stop(), window.destroy()),
+                           link_manager=link)
 
     def on_closing():
         # 有托盘时关闭按钮只隐藏窗口，退出由托盘菜单触发
@@ -145,6 +210,7 @@ def run():
         webview.start(debug=bool(os.environ.get("EDM_DEBUG")))
     finally:
         runtime.stop()
+        link.stop()
         engine.shutdown()
         mutex.release()
 

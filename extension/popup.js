@@ -268,4 +268,30 @@ subtitlesEnabled.addEventListener("change", () => {
   }
 });
 
+// 下载接管开关
+const captureToggle = document.getElementById("captureToggle");
+const captureMin = document.getElementById("captureMin");
+
+async function loadCapture() {
+  const res = await chrome.runtime.sendMessage({ type: "capture_get" });
+  if (res && res.ok) {
+    captureToggle.checked = !!res.settings.captureDownloads;
+    captureMin.value = Number(res.settings.captureMinSizeMB) || 0;
+  }
+}
+
+async function saveCapture() {
+  await chrome.runtime.sendMessage({
+    type: "capture_set",
+    settings: {
+      captureDownloads: captureToggle.checked,
+      captureMinSizeMB: Math.max(0, Number(captureMin.value) || 0)
+    }
+  });
+}
+
+captureToggle.addEventListener("change", saveCapture);
+captureMin.addEventListener("change", saveCapture);
+
+loadCapture().catch(() => {});
 boot();

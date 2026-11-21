@@ -57,6 +57,13 @@ Root: HKCU; Subkey: "Software\Classes\EDM.ChainFile\DefaultIcon"; ValueType: str
 Root: HKCU; Subkey: "Software\Classes\EDM.ChainFile\shell\open\command"; ValueType: string; ValueData: """{app}\EasyDownloadManager.exe"" ""%1"""; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Google\Chrome\NativeMessagingHosts\{#NativeHostName}"; ValueType: string; ValueName: ""; ValueData: "{app}\{#NativeHostName}.json"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Microsoft\Edge\NativeMessagingHosts\{#NativeHostName}"; ValueType: string; ValueName: ""; ValueData: "{app}\{#NativeHostName}.json"; Flags: uninsdeletekey
+; 右键“发送到手机”：文件与文件夹（Win11 在“显示更多选项”里）
+Root: HKCU; Subkey: "Software\Classes\*\shell\EDMSendTo"; ValueType: string; ValueName: "MUIVerb"; ValueData: "发送到手机 (EDM)"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\*\shell\EDMSendTo"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\EasyDownloadManager.exe,0"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\*\shell\EDMSendTo\command"; ValueType: string; ValueData: """{app}\EasyDownloadManager.exe"" --send-to ""%1"""; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\EDMSendTo"; ValueType: string; ValueName: "MUIVerb"; ValueData: "发送到手机 (EDM)"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\EDMSendTo"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\EasyDownloadManager.exe,0"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\EDMSendTo\command"; ValueType: string; ValueData: """{app}\EasyDownloadManager.exe"" --send-to ""%1"""; Flags: uninsdeletekey
 
 [Run]
 Filename: "{app}\EasyDownloadManager.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent

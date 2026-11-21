@@ -19,6 +19,18 @@
   </header>
 
   <main>
+    <section class="capture-settings">
+      <label class="check-row">
+        <input id="captureToggle" type="checkbox">
+        <span>接管浏览器下载</span>
+      </label>
+      <div class="capture-threshold">
+        <span>大于</span>
+        <input id="captureMin" type="number" min="0" step="1" value="0">
+        <span>MiB 的下载交给 EDM（0 为不限）</span>
+      </div>
+    </section>
+
     <section class="tab-picker">
       <select id="tabs" aria-label="选择标签页"></select>
       <button id="rescan" class="icon-button" title="重新扫描当前页">↻</button>

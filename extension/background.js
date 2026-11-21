@@ -536,10 +536,15 @@ async function captureBrowserDownload(item) {
   if (item.byExtensionId && item.byExtensionId === chrome.runtime.id) return;
   const url = String(item.finalUrl || item.url || "");
   if (!isHttp(url)) return;
-  const size = Math.max(0, Number(item.fileSize || 0));
+  const size = Math.max(0, Number(item.totalBytes || item.fileSize || 0));
   if (size > 0 && size < state.minBytes) return;
+  const settings = await captureSettings();
+  if (!settings.captureDownloads) return;
+  const captureMinBytes = (Number(settings.captureMinSizeMB) || 0) * 1024 * 1024;
+  if (captureMinBytes > 0 && size > 0 && size < captureMinBytes) return;
   const request = contextForUrl(url);
   const pageUrl = String(item.referrer || request.referer || request.initiator || "");
+  if (captureSiteExcluded(url, pageUrl, settings.captureExcludedSites)) return;
   const filename = String(item.filename || filenameOf(url)).slice(0, 512);
   const cookie = await cookieHeader(url);
   const captureId = `dl-${item.id}`;
@@ -590,6 +595,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;
 });
 
+// ---------- 浏览器下载接管设置（弹窗开关/体积阈值/站点排除） ----------
+// 接管默认开启，仍走下方确认式捕获；关闭后浏览器下载不受影响。
+const CAPTURE_DEFAULTS = {
+  captureDownloads: true,
+  captureMinSizeMB: 0,
+  captureExcludedSites: ""
+};
+
+async function captureSettings() {
+  const data = await chrome.storage.local.get(CAPTURE_DEFAULTS);
+  return Object.assign({}, CAPTURE_DEFAULTS, data);
+}
+
+function captureSiteExcluded(url, pageUrl, excludedText) {
+  const excluded = String(excludedText || "")
+    .split(/[\n,]/).map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (!excluded.length) return false;
+  const host = hostOf(url).toLowerCase();
+  const refHost = hostOf(pageUrl).toLowerCase();
+  return excluded.some((s) => host.includes(s) || (refHost && refHost.includes(s)));
+}
+
 async function allTabs() {
   const tabs = await chrome.tabs.query({});
   return tabs.filter((tab) => isHttp(tab.url)).map((tab) => ({
@@ -633,6 +660,14 @@ async function statusData() {
 async function handleMessage(message, sender) {
   await storageReady;
   const action = String(message && message.action || "");
+  const type = String(message && message.type || "");
+  if (type === "capture_get") {
+    return { settings: await captureSettings() };
+  }
+  if (type === "capture_set") {
+    await chrome.storage.local.set(message.settings || {});
+    return {};
+  }
   if (action === "get_state") {
     const tabId = await activeTabId();
     const [page, status, tabs] = await Promise.all([pageData(tabId), statusData(), allTabs()]);

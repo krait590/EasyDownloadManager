@@ -110,6 +110,12 @@ class DesktopRuntime:
                     "aria2_available": bool(self.engine.aria2.available)}
         if kind == "open_app":
             return {"opened": self.show_window()}
+        if kind == "send_to":
+            handler = getattr(self.engine, "link_sendto_handler", None)
+            if handler is None:
+                raise ProtocolError("设备互联未启用", "link_unavailable")
+            paths = [p for p in (payload.get("paths") or []) if isinstance(p, str)]
+            return handler(paths)
         if kind == "browser_capture":
             return self.browser.capture(payload)
         if kind == "browser_decision":
