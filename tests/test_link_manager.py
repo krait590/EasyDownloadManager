@@ -87,7 +87,7 @@ def test_offer_ask_goes_pending(env):
     mgr, cfg, engine, events = env
     offer = Offer(transfer_id="t1", files=[FileMeta(name="a.txt", size=3)],
                   origin="phone-1", total_size=3)
-    accept = mgr.handle_incoming_offer(offer, "phone-1", host="127.0.0.1", port=1234)
+    accept = mgr.handle_incoming_offer(offer, "phone-1", remote_host="127.0.0.1")
     assert accept is True  # ask 模式先接受 offer，等用户确认后拉取
     pending = mgr.pending_offers()
     assert len(pending) == 1 and pending[0]["transferId"] == "t1"
@@ -99,10 +99,10 @@ def test_offer_auto_downloads(env, tmp_path):
     mgr.set_policy("phone-1", file_receive_mode="auto", save_dir=str(tmp_path))
     offer = Offer(transfer_id="t2", files=[FileMeta(name="b.bin", size=5)],
                   origin="phone-1", total_size=5)
-    assert mgr.handle_incoming_offer(offer, "phone-1", host="127.0.0.1", port=1234) is True
+    assert mgr.handle_incoming_offer(offer, "phone-1", remote_host="127.0.0.1") is True
     assert len(engine.added) == 1
     task = engine.added[0]
-    assert task.url == "http://127.0.0.1:1234/file/t2/0"
+    assert task.url == "http://127.0.0.1:42990/file/t2/0"
     assert task.extra["headers"]["Authorization"] == "Bearer tok"
     assert task.save_path == str(tmp_path)
     assert task.filename == "b.bin"
@@ -113,7 +113,7 @@ def test_offer_off_rejects(env):
     mgr.set_policy("phone-1", file_receive_mode="off")
     offer = Offer(transfer_id="t3", files=[FileMeta(name="c", size=1)],
                   origin="phone-1", total_size=1)
-    assert mgr.handle_incoming_offer(offer, "phone-1", host="h", port=1) is False
+    assert mgr.handle_incoming_offer(offer, "phone-1", remote_host="127.0.0.1") is False
     assert mgr.pending_offers() == []
 
 
@@ -121,7 +121,7 @@ def test_respond_offer_accept_downloads(env, tmp_path):
     mgr, cfg, engine, events = env
     offer = Offer(transfer_id="t4", files=[FileMeta(name="d.txt", size=2)],
                   origin="phone-1", total_size=2)
-    mgr.handle_incoming_offer(offer, "phone-1", host="127.0.0.1", port=999)
+    mgr.handle_incoming_offer(offer, "phone-1", remote_host="127.0.0.1")
     result = mgr.respond_offer("t4", True, save_dir=str(tmp_path))
     assert result["ok"] is True
     assert len(engine.added) == 1

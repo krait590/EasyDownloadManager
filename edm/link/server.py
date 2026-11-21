@@ -64,6 +64,13 @@ class LinkServer:
                 return None
 
             def do_GET(self):
+                self._serve_read(send_body=True)
+
+            def do_HEAD(self):
+                # Download engines probe with HEAD before GET.
+                self._serve_read(send_body=False)
+
+            def _serve_read(self, send_body):
                 path = unquote(self.path.split("?")[0])
                 if path == "/info":
                     ident = outer.identity
@@ -86,13 +93,15 @@ class LinkServer:
                         self.send_response(200)
                         self.send_header("Content-Type", mime)
                         self.send_header("Content-Length", str(size))
+                        self.send_header("Accept-Ranges", "none")
                         self.end_headers()
-                        with open(file_path, "rb") as f:
-                            while True:
-                                chunk = f.read(256 * 1024)
-                                if not chunk:
-                                    break
-                                self.wfile.write(chunk)
+                        if send_body:
+                            with open(file_path, "rb") as f:
+                                while True:
+                                    chunk = f.read(256 * 1024)
+                                    if not chunk:
+                                        break
+                                    self.wfile.write(chunk)
                     except (OSError, BrokenPipeError, ConnectionResetError):
                         pass
                     return
@@ -103,6 +112,8 @@ class LinkServer:
                 try:
                     if path == "/pair":
                         body = self._body()
+                        # Observed source address, never trusted from the wire body.
+                        body["host"] = self.client_address[0]
                         result = outer.on_pair(body)
                         if result is None:
                             self._json(403, {"ok": False, "error": "rejected"})
@@ -121,7 +132,7 @@ class LinkServer:
                         return
                     if path == "/offer":
                         offer = Offer.from_dict(self._body())
-                        accept = outer.on_offer(offer, peer)
+                        accept = outer.on_offer(offer, peer, self.client_address[0])
                         self._json(200, {"ok": True, "accept": bool(accept)})
                         return
                     if path == "/pair/confirm":

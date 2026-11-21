@@ -115,8 +115,7 @@ class LinkManager:
             port=int(self.config.get("link_port", HTTP_PORT) or 0),
             identity=ident, tokens=self._tokens,
             on_clipboard=self.handle_incoming_clipboard,
-            on_offer=lambda offer, peer: self.handle_incoming_offer(
-                offer, peer, *self._peer_host(peer)),
+            on_offer=self.handle_incoming_offer,
             read_file=self.read_outgoing_file,
             on_pair=self._on_pair_http)
         self._server.start()
@@ -226,13 +225,16 @@ class LinkManager:
         return True
 
     # ---------- 文件：接收 ----------
-    def handle_incoming_offer(self, offer: Offer, peer_id: str, host=None, port=None) -> bool:
+    def handle_incoming_offer(self, offer: Offer, peer_id: str, remote_host=None) -> bool:
         dev = self.devices().get(peer_id)
         if not dev:
             return False
         mode = dev.get("file_receive_mode", "ask")
         if mode == "off":
             return False
+        host, port = self._peer_host(peer_id)
+        host = host or remote_host
+        port = port or 42990
         entry = {"transferId": offer.transfer_id, "peerId": peer_id,
                  "host": host, "port": port,
                  "files": [{"name": sanitize_filename(f.name), "size": f.size, "mime": f.mime}
@@ -388,7 +390,8 @@ class LinkManager:
         pin = f"{secrets.randbelow(1000000):06d}"
         ident = self.identity()
         client = LinkClient(peer["host"], peer["port"], timeout=PAIR_WAIT_SECONDS + 5)
-        result = client.pair(ident.device_id, ident.name, "windows", pin)
+        result = client.pair(ident.device_id, ident.name, "windows", pin,
+                             port=self._server.actual_port if self._server else HTTP_PORT)
         if not result.get("ok") or not result.get("token"):
             return {"ok": False, "error": result.get("error", "对方未允许"), "pin": pin}
         self.register_device({

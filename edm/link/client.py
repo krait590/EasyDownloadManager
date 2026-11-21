@@ -42,9 +42,10 @@ class LinkClient:
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
-    def pair(self, device_id, name, os_name, pin):
+    def pair(self, device_id, name, os_name, pin, port=0):
         return self._post("/pair", {"deviceId": device_id, "name": name,
-                                    "os": os_name, "pin": pin}, with_token=False)
+                                    "os": os_name, "pin": pin, "port": port},
+                          with_token=False)
 
     def pair_confirm(self, device_id, token):
         return self._post("/pair/confirm", {"deviceId": device_id, "token": token})

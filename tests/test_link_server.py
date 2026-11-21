@@ -30,7 +30,7 @@ def server(tmp_path):
         received["clipboard"].append((msg, peer_id))
         return True
 
-    def on_offer(offer, peer_id):
+    def on_offer(offer, peer_id, remote_host=None):
         received["offers"].append((offer, peer_id))
         return True
 
@@ -135,6 +135,18 @@ def test_file_requires_token(server):
     resp = conn.getresponse()
     resp.read()
     assert resp.status == 401
+    conn.close()
+
+
+def test_head_probe_supported(server):
+    srv, _, _ = server
+    conn = http.client.HTTPConnection("127.0.0.1", srv.actual_port, timeout=5)
+    conn.request("HEAD", "/file/t1/0", headers={"Authorization": "Bearer tok-phone"})
+    resp = conn.getresponse()
+    body = resp.read()
+    assert resp.status == 200
+    assert resp.getheader("Content-Length") == "5"
+    assert body == b""
     conn.close()
 
 

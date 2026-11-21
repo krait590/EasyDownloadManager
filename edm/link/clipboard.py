@@ -37,6 +37,36 @@ class WNDCLASS(ctypes.Structure):
                 ("lpszMenuName", wintypes.LPCWSTR), ("lpszClassName", wintypes.LPCWSTR)]
 
 
+# Explicit argtypes/restypes: default ctypes int marshalling truncates 64-bit
+# handles and overflows on LPARAM values with the high bit set.
+user32.DefWindowProcW.argtypes = [wintypes.HWND, ctypes.c_uint, wintypes.WPARAM, wintypes.LPARAM]
+user32.DefWindowProcW.restype = ctypes.c_long
+user32.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR,
+                                   wintypes.DWORD, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                   ctypes.c_int, wintypes.HWND, wintypes.HMENU,
+                                   wintypes.HINSTANCE, wintypes.LPVOID]
+user32.CreateWindowExW.restype = wintypes.HWND
+user32.RegisterClassW.argtypes = [ctypes.POINTER(WNDCLASS)]
+user32.RegisterClassW.restype = wintypes.ATOM
+user32.AddClipboardFormatListener.argtypes = [wintypes.HWND]
+user32.RemoveClipboardFormatListener.argtypes = [wintypes.HWND]
+user32.PostMessageW.argtypes = [wintypes.HWND, ctypes.c_uint, wintypes.WPARAM, wintypes.LPARAM]
+user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, ctypes.c_uint, ctypes.c_uint]
+user32.OpenClipboard.argtypes = [wintypes.HWND]
+user32.GetClipboardData.argtypes = [ctypes.c_uint]
+user32.GetClipboardData.restype = wintypes.HANDLE
+user32.SetClipboardData.argtypes = [ctypes.c_uint, wintypes.HANDLE]
+user32.SetClipboardData.restype = wintypes.HANDLE
+kernel32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+kernel32.GlobalAlloc.restype = wintypes.HANDLE
+kernel32.GlobalLock.argtypes = [wintypes.HANDLE]
+kernel32.GlobalLock.restype = wintypes.LPVOID
+kernel32.GlobalUnlock.argtypes = [wintypes.HANDLE]
+kernel32.GlobalFree.argtypes = [wintypes.HANDLE]
+shell32.DragQueryFileW.argtypes = [wintypes.HANDLE, ctypes.c_uint, wintypes.LPWSTR, ctypes.c_uint]
+shell32.DragQueryFileW.restype = ctypes.c_uint
+
+
 def _open_clipboard(retries=10):
     for _ in range(retries):
         if user32.OpenClipboard(None):
@@ -170,7 +200,7 @@ class ClipboardWatcher:
         wc.lpfnWndProc = self._proc
         wc.hInstance = hinstance
         wc.lpszClassName = class_name
-        if not kernel32.RegisterClassW(ctypes.byref(wc)):
+        if not user32.RegisterClassW(ctypes.byref(wc)):
             err = kernel32.GetLastError()
             if err != 1410:  # class already exists
                 log.error("RegisterClass failed: %s", err)
