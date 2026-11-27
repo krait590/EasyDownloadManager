@@ -41,6 +41,7 @@ class LinkManager:
         self._last_applied_hash = ""
         self._pending_offers: dict[str, dict] = {}
         self._pending_pairs: dict[str, dict] = {}
+        self._awaiting_confirm: dict[str, float] = {}
         self._pair_results: dict[str, dict | None] = {}
         self._pair_events: dict[str, threading.Event] = {}
         self._outgoing: dict[str, list[str]] = {}
@@ -337,8 +338,13 @@ class LinkManager:
         if req.get("confirm"):
             # 对端回推它的 token（我们是发起方时）
             did = req.get("deviceId")
-            if did and req.get("token"):
-                self.register_device({"device_id": did, "token": req["token"]})
+            token = req.get("token")
+            now = time.time()
+            with self._lock:
+                issued = self._awaiting_confirm.pop(did, None) if did else None
+            if not did or not token or issued is None or now - issued > PAIR_WAIT_SECONDS:
+                return {"ok": False, "error": "unexpected confirm"}
+            self.register_device({"device_id": did, "token": token})
             return {"ok": True}
         req_id = self.handle_pair_request(req, host=req.get("host"), port=req.get("port"))
         ev = self._pair_events[req_id]
@@ -398,6 +404,7 @@ class LinkManager:
             "device_id": device_id, "name": peer["name"], "token": result["token"],
             "fp": result.get("fp", ""), "host": peer["host"], "port": peer["port"],
             **default_policy()})
+        self._awaiting_confirm[device_id] = time.time()
         # 回推同一 token：对方 /pair/confirm 用它记住我们，双方共享一个令牌
         LinkClient(peer["host"], peer["port"], result["token"]).pair_confirm(
             ident.device_id, result["token"])

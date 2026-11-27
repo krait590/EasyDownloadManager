@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import hmac
 import logging
 import os
 import re
@@ -22,7 +23,8 @@ class LinkServer:
     """tokens() 返回 {deviceId: token}；回调均在 HTTP 线程里调用，需自行切线程做 UI。"""
 
     def __init__(self, port, identity, tokens, on_clipboard, on_offer, read_file, on_pair):
-        self._port = port or HTTP_PORT
+        # port=0 表示让系统分配随机端口，不能用 `or` 吞掉
+        self._port = HTTP_PORT if port is None else int(port)
         self.identity = identity
         self.tokens = tokens
         self.on_clipboard = on_clipboard
@@ -59,7 +61,7 @@ class LinkServer:
                     return None
                 token = auth[7:]
                 for device_id, tok in outer.tokens().items():
-                    if tok and tok == token:
+                    if tok and hmac.compare_digest(tok, token):
                         return device_id
                 return None
 
@@ -153,7 +155,7 @@ class LinkServer:
         for port in range(self._port, self._port + 20):
             try:
                 self._httpd = ThreadingHTTPServer(("0.0.0.0", port), Handler)
-                self.actual_port = port
+                self.actual_port = self._httpd.server_address[1]
                 break
             except OSError as e:
                 last_err = e

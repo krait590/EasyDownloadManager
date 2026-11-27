@@ -283,3 +283,46 @@ def test_transient_failure_retries_then_reports():
     engine.resume(tid)
     assert engine.tasks[tid]["status"] == "queued"
     assert engine.tasks[tid]["extra"].get("retry_count") is None
+
+
+def test_add_task_paused_waits_until_resumed():
+    from edm.config import Config
+    from edm.database import Database
+    from edm.engine import DownloadManager
+    from edm.models import DownloadTask
+    tmp = Path(tempfile.mkdtemp())
+    db = Database(tmp / "paused.db")
+    cfg = Config(db)
+    engine = DownloadManager(db, cfg)
+    engine.data_dir = tmp / "appdata"
+    engine.start()
+    try:
+        tid = engine.add_task(DownloadTask(url=BASE + "/p.bin", filename="p.bin",
+                                           save_path=str(tmp / "dl"), threads=2), paused=True)
+        time.sleep(0.6)
+        assert engine.get_task(tid)["status"] == "paused"
+        assert not (tmp / "dl" / "p.bin").exists()
+        engine.resume(tid)
+        assert _wait(engine, tid) == "completed"
+    finally:
+        engine.shutdown()
+
+
+def test_pause_before_start_is_honored():
+    from edm.config import Config
+    from edm.database import Database
+    from edm.engine import DownloadManager
+    from edm.models import DownloadTask
+    tmp = Path(tempfile.mkdtemp())
+    db = Database(tmp / "race.db")
+    engine = DownloadManager(db, Config(db))
+    engine.data_dir = tmp / "appdata"
+    tid = engine.add_task(DownloadTask(url="http://x/z.bin", filename="z.bin", save_path=str(tmp)))
+    engine.pause(tid)
+    assert engine.get_task(tid)["status"] == "paused"
+    assert engine._start_task(tid) is False
+    assert engine.get_task(tid)["status"] == "paused"
+    engine.resume(tid)
+    assert engine.get_task(tid)["status"] == "queued"
+    engine._on_pause(tid)   # 迟到的暂停回调不应覆盖“继续”
+    assert engine.get_task(tid)["status"] == "queued"

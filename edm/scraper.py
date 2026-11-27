@@ -43,7 +43,9 @@ def fetch_html(url: str, headers: dict = None, timeout: int = 30, proxy: str = "
     try:
         if resp.status >= 400:
             raise DownloadError(f"服务器返回 {resp.status}", status_code=resp.status)
-        data = resp.read()
+        data = resp.read(8 * 1024 * 1024 + 1)
+        if len(data) > 8 * 1024 * 1024:
+            raise DownloadError("页面过大，已中止抓取")
         return data.decode("utf-8", errors="replace"), url
     finally:
         resp.close()

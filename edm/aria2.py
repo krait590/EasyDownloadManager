@@ -151,7 +151,10 @@ class Aria2Client:
                 try:
                     self.proc.wait(timeout=1)
                 except Exception:
-                    pass
+                    try:
+                        self.proc.kill()
+                    except Exception:
+                        pass
                 self.proc = None
             if self._restarts >= 3:
                 raise Aria2Unavailable("aria2 连续崩溃，已停止自动重启")
@@ -177,10 +180,13 @@ class Aria2Client:
             conn.request("POST", "/jsonrpc", body=payload,
                          headers={"Content-Type": "application/json"})
             response = conn.getresponse()
-            body = response.read(2 * 1024 * 1024)
+            body = response.read(32 * 1024 * 1024)
             if response.status != 200:
                 raise Aria2Error(f"aria2 RPC HTTP {response.status}")
-            data = json.loads(body.decode("utf-8"))
+            try:
+                data = json.loads(body.decode("utf-8"))
+            except ValueError as exc:
+                raise Aria2Error("aria2 RPC 响应无法解析（可能过大或已损坏）") from exc
             if data.get("error"):
                 error = data["error"]
                 raise Aria2Error(str(error.get("message") or error))
@@ -365,7 +371,8 @@ def download(task: dict, handle: downloader.DownloadHandle, config,
         if state == "error":
             message = str(status.get("errorMessage") or "aria2 下载失败")
             code = status.get("errorCode")
-            raise DownloadError(f"{message} (aria2 code {code})", permanent=True)
+            # 仅资源不存在/磁盘不足/域名解析失败视为永久错误，其余交给上层重试
+            raise DownloadError(f"{message} (aria2 code {code})", permanent=code in (3, 9, 19))
         if state in ("removed", "paused"):
             raise downloader.PauseSignal()
         if time.monotonic() - last[0] >= 1.0:

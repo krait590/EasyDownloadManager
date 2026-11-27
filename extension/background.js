@@ -3,6 +3,8 @@
 // restores a browser download when EDM cannot or does not accept it.
 
 const HOST_NAME = "com.easydownloadmanager.host";
+const AUTO_SNIFF_PORT = 8765;
+const reportedSniff = new Set();
 const DEFAULT_MIN_BYTES = 1024 * 1024;
 const MAX_RECORDS_PER_TAB = 300;
 const REQUEST_TTL_MS = 5 * 60 * 1000;
@@ -185,6 +187,7 @@ function upsertResource(tabId, data) {
   };
   trimTab(store);
   schedulePersist();
+  reportSniffResource(store[url]);
 }
 
 function cleanRequests() {
@@ -478,6 +481,35 @@ async function cookieHeader(url) {
       .join("; ");
   } catch (_) {
     return "";
+  }
+}
+
+async function reportSniffResource(item) {
+  try {
+    const mapped = { hls: "stream", dash: "stream", video: "video", audio: "audio" }[item.kind];
+    if (!mapped || !item.url || reportedSniff.has(item.url)) return;
+    reportedSniff.add(item.url);
+    if (reportedSniff.size > 4000) reportedSniff.clear();
+    const cookie = await cookieHeader(item.url);
+    await fetch(`http://127.0.0.1:${AUTO_SNIFF_PORT}/sniff`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        url: item.url,
+        kind: mapped,
+        mime: item.mime || "",
+        filename: item.filename || "",
+        page_url: item.pageUrl || "",
+        size: Number(item.size || 0),
+        referer: item.pageUrl || "",
+        cookie,
+        user_agent: navigator.userAgent,
+        source: "extension",
+        request_headers: item.headers || {}
+      })
+    });
+  } catch (_) {
+    // 应用未运行时静默失败，用户仍可在扩展弹窗手动下载
   }
 }
 

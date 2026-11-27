@@ -6,6 +6,7 @@ from html.parser import HTMLParser
 
 from .httpclient import open_http, DownloadError
 from .scraper import _LinkParser, classify_ext
+from .fsutil import sanitize_relpath
 
 TEXT_EXT = {".html", ".htm", ".css", ".js", ".txt", ".json", ".xml", ".svg"}
 
@@ -39,7 +40,9 @@ class MirrorTask:
             if resp.status >= 400:
                 self.errors.append(f"{resp.status} {url}")
                 return None, url, {}
-            data = resp.read()
+            data = resp.read(1024 * 1024 * 1024 + 1)
+            if len(data) > 1024 * 1024 * 1024:
+                raise DownloadError("镜像文件过大，已中止")
             return data, url, {k.lower(): v for k, v in resp.getheaders()}
         finally:
             resp.close()
@@ -51,7 +54,7 @@ class MirrorTask:
             path += "index.html"
         elif "." not in path.rsplit("/", 1)[-1]:
             path += "/index.html"
-        rel = path.lstrip("/")
+        rel = sanitize_relpath([path])
         p = self.dest / rel
         if u.query and not p.suffix:
             p = p.with_name(p.name + "_" + re.sub(r"[^\w]+", "_", u.query)[:40])

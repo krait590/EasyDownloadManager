@@ -5,6 +5,7 @@
 """
 import json
 import os
+import re
 import subprocess
 import functools
 from pathlib import Path
@@ -72,6 +73,50 @@ def _public_task(t: dict) -> dict:
 def _guess_filename(url: str) -> str:
     name = unquote(urlsplit(url or "").path.rsplit("/", 1)[-1] if "/" in urlsplit(url or "").path else "")
     return name or "download"
+
+
+def _filename_from_cd(content_disposition: str) -> str:
+    """从 Content-Disposition 解析文件名（优先 RFC 5987 filename*）。"""
+    if not content_disposition:
+        return ""
+    match = re.search(r"filename\*\s*=\s*UTF-8''([^;]+)", content_disposition, re.I)
+    if match:
+        return unquote(match.group(1).strip().strip('"'))
+    match = re.search(r'filename\s*=\s*"?([^";]+)"?', content_disposition, re.I)
+    return match.group(1).strip() if match else ""
+
+
+def _file_type(filename: str, content_type: str = "") -> str:
+    """资源类型：优先文件扩展名，其次 MIME 子类型。"""
+    suffix = Path(filename or "").suffix.lstrip(".")
+    if suffix:
+        return suffix.lower()
+    ctype = (content_type or "").split(";")[0].strip().lower()
+    if "/" in ctype:
+        sub = ctype.split("/", 1)[1].strip()
+        if sub:
+            return sub
+    return "文件"
+
+
+def _expand_metalink(url: str) -> Optional[dict]:
+    """若 URL 是 Metalink（.metalink/.meta4），抓取并解析出主地址、镜像与 sha256。"""
+    if not urlsplit(url).path.lower().endswith((".metalink", ".meta4")):
+        return None
+    try:
+        from ..httpclient import open_http
+        from ..metalink import parse_metalink
+        resp = open_http(url, timeout=20, follow_redirects=True)
+        try:
+            body = resp.read(2 * 1024 * 1024 + 1)
+        finally:
+            resp.close()
+        parsed = parse_metalink(body.decode("utf-8", "replace"))
+        if not parsed["urls"]:
+            return None
+        return {"url": parsed["urls"][0], "mirrors": parsed["urls"][1:], "sha256": parsed["sha256"]}
+    except Exception:
+        return None
 
 
 class BridgeAPI:
@@ -146,16 +191,28 @@ class BridgeAPI:
     @_safe
     def add_task(self, opts: Optional[dict] = None) -> dict:
         opts = dict(opts or {})
+        paused = bool(opts.pop("paused", False))
         urls = opts.pop("urls", None) or []
         if not urls:
             urls = [opts.get("url") or ""]
         created: List[str] = []
+        from ..resolvers import resolve_url
         for u in urls:
-            u = (u or "").strip()
+            u = resolve_url((u or "").strip())
             if not u:
                 continue
+            metalink = _expand_metalink(u)
+            if metalink:
+                u = metalink["url"]
             data = dict(opts)
             data["url"] = u
+            if metalink:
+                extra = dict(data.get("extra") or {})
+                if metalink.get("mirrors"):
+                    extra["mirrors"] = metalink["mirrors"]
+                data["extra"] = extra
+                if metalink.get("sha256") and not data.get("expected_hash"):
+                    data["expected_hash"] = "sha256:" + metalink["sha256"]
             fields = {k: v for k, v in data.items()
                       if k in DownloadTask.__dataclass_fields__ and k != "id"}
             task = DownloadTask(**fields)
@@ -177,10 +234,116 @@ class BridgeAPI:
                 task.filename = _guess_filename(u)
             if not task.save_path:
                 task.save_path = self.engine.save_dir_for(task.filename or "")
-            created.append(self.engine.add_task(task))
+            created.append(self.engine.add_task(task, paused=paused))
         if not created:
             return {"ok": False, "error": "缺少 URL"}
         return {"ok": True, "id": created[0], "ids": created, "count": len(created)}
+
+    @_safe
+    def probe_links(self, opts: Optional[dict] = None) -> dict:
+        """解析链接元信息：http(s) 直链做 HEAD（失败降级 GET）探测，magnet 返回基本信息。"""
+        from concurrent.futures import ThreadPoolExecutor
+
+        opts = dict(opts or {})
+        raw_urls = opts.get("urls")
+        if raw_urls is None:
+            raw_urls = [opts.get("url") or ""]
+        # (原始输入, 去引号用于解析)；回传原始输入便于前端行对齐
+        pairs = []
+        for raw in raw_urls:
+            original = str(raw or "").strip()
+            cleaned = original.strip('"').strip("'")
+            if cleaned:
+                pairs.append((original, cleaned))
+        if not pairs:
+            return {"ok": True, "items": []}
+
+        proxy = str(opts.get("proxy") or "")
+        proxy_user = str(opts.get("proxy_user") or "")
+        proxy_pass = str(opts.get("proxy_pass") or "")
+        referer = str(opts.get("referer") or "")
+        cookie = str(opts.get("cookie") or "")
+        user_agent = str(opts.get("user_agent") or "")
+        try:
+            timeout = max(3, min(60, int(opts.get("timeout") or 15)))
+        except (TypeError, ValueError):
+            timeout = 15
+
+        def probe_one(pair) -> dict:
+            from ..httpclient import DownloadError, guess_filename_from_url, probe_url
+            from ..resolvers import resolve_url
+
+            original, u = pair
+            u = resolve_url(u)
+            if u.lower().startswith("magnet:"):
+                name = ""
+                try:
+                    from ..torrent import parse_magnet
+                    name = parse_magnet(u).get("name") or ""
+                except Exception:
+                    name = ""
+                return {"url": original, "ok": True, "final_url": u,
+                        "filename": name or "磁力任务", "size": None,
+                        "type": "bt", "range_supported": False, "status_code": 0}
+
+            scheme = urlsplit(u).scheme.lower()
+            if scheme not in ("http", "https"):
+                return {"url": original, "ok": False, "error": "请输入 http(s) 或磁力链接"}
+
+            headers = {}
+            if user_agent:
+                headers["User-Agent"] = user_agent
+            if referer:
+                headers["Referer"] = referer
+            if cookie:
+                headers["Cookie"] = cookie
+            common = dict(headers=headers or None, timeout=timeout, proxy=proxy,
+                          proxy_user=proxy_user, proxy_pass=proxy_pass)
+            try:
+                try:
+                    resp_headers, code, final_url = probe_url(u, method="HEAD", **common)
+                except DownloadError:
+                    resp_headers, code, final_url = probe_url(u, method="GET", **common)
+                if code >= 400:
+                    return {"url": original, "ok": False, "status_code": code,
+                            "error": f"服务器返回 {code}"}
+                total = int(resp_headers.get("content-length") or 0)
+                filename = (_filename_from_cd(resp_headers.get("content-disposition", ""))
+                            or guess_filename_from_url(final_url) or "download")
+                return {"url": original, "ok": True, "final_url": final_url,
+                        "filename": filename, "size": total,
+                        "type": _file_type(filename, resp_headers.get("content-type", "")),
+                        "range_supported": "bytes" in resp_headers.get("accept-ranges", "").lower(),
+                        "status_code": code}
+            except Exception as exc:
+                return {"url": original, "ok": False, "error": str(exc)}
+
+        with ThreadPoolExecutor(max_workers=max(1, min(8, len(pairs)))) as pool:
+            items = list(pool.map(probe_one, pairs))
+        return {"ok": True, "items": items}
+
+    @_safe
+    def disk_usage(self, path: str = "") -> dict:
+        """返回指定目录（或其所在盘）的剩余/总空间，供「下载到」显示。"""
+        import shutil
+
+        candidates = []
+        target = (path or "").strip()
+        if target.startswith("\\\\") or target.startswith("//"):
+            return {"ok": False, "error": "不支持网络路径"}
+        if target:
+            p = Path(target)
+            candidates.append(p)
+            if p.anchor:
+                candidates.append(Path(p.anchor))
+        candidates.append(Path.home())
+        for cand in candidates:
+            try:
+                usage = shutil.disk_usage(str(cand))
+                return {"ok": True, "free": usage.free, "total": usage.total}
+            except Exception:
+                continue
+        return {"ok": False, "error": "无法读取磁盘信息"}
 
     @_safe
     def pause_task(self, task_id: str) -> dict:
@@ -317,6 +480,8 @@ class BridgeAPI:
         p = Path(path or "")
         if not p.exists():
             return {"ok": False, "error": "路径不存在"}
+        if p.is_file():
+            return {"ok": False, "error": "请使用“打开文件”打开单个文件"}
         os.startfile(str(p))
         return {"ok": True, "path": str(p)}
 
@@ -418,6 +583,18 @@ class BridgeAPI:
         task = self.engine.sniff_task(item)
         tid = self.engine.add_task(task)
         return {"ok": True, "id": tid}
+
+    @_safe
+    def sniff_batch_download(self, ids: Optional[list] = None) -> dict:
+        created: List[str] = []
+        for item_id in ids or []:
+            item = self.engine.sniffer.get(item_id)
+            if item is None:
+                continue
+            created.append(self.engine.add_task(self.engine.sniff_task(item)))
+        if created:
+            self.engine.events.emit("sniff_changed")
+        return {"ok": True, "ids": created, "count": len(created)}
 
     @_safe
     def sniff_remove(self, item_id: str) -> dict:

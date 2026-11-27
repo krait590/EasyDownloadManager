@@ -66,6 +66,25 @@ function mockCall(method, args) {
       return { ok: true, total_speed: 819200, active: 1 }
     case 'config_get':
       return args[0] ? { ok: true, value: MOCK_CONFIG[args[0]] } : { ok: true, ...MOCK_CONFIG }
+    case 'probe_links': {
+      const list = (args[0] && args[0].urls) || []
+      const items = list.map((u) => {
+        if (/^magnet:/i.test(u)) {
+          return { url: u, ok: true, filename: '磁力任务', type: 'bt', size: null, range_supported: false }
+        }
+        if (!/^https?:\/\//i.test(u)) {
+          return { url: u, ok: false, error: '请输入 http(s) 或磁力链接' }
+        }
+        const name = (u.split('/').pop() || 'download').split('?')[0] || 'download'
+        const dot = name.lastIndexOf('.')
+        return { url: u, ok: true, filename: name,
+                 type: dot >= 0 ? name.slice(dot + 1).toLowerCase() : '文件',
+                 size: 6178189563, range_supported: true }
+      })
+      return { ok: true, items }
+    }
+    case 'disk_usage':
+      return { ok: true, free: 189045000000, total: 512000000000 }
     case 'sniff_list':
       return { ok: true, items: [] }
     case 'sniff_running':

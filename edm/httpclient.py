@@ -116,13 +116,10 @@ def _connect(target_host: str, target_port: int, tls: bool, proxy: Optional[Tupl
             raw.close(); raise
     return raw
 
-def open_http(url: str, headers: Optional[Dict[str, str]] = None, timeout: float = 30,
-              proxy: str = "", proxy_user: str = "", proxy_pass: str = "",
-              method: str = "GET", body: Optional[bytes] = None) -> http.client.HTTPResponse:
-    """发起请求并返回 HTTPResponse（调用方负责 resp.close()）。
-
-    返回的响应带 _sock 属性用于流式读取。raise DownloadError 表示网络层失败。
-    """
+def _open_http_once(url: str, headers: Optional[Dict[str, str]] = None, timeout: float = 30,
+                    proxy: str = "", proxy_user: str = "", proxy_pass: str = "",
+                    method: str = "GET", body: Optional[bytes] = None) -> http.client.HTTPResponse:
+    """发起单跳请求并返回 HTTPResponse（调用方负责 resp.close()）。"""
     u = urllib.parse.urlsplit(url)
     scheme = u.scheme.lower()
     if scheme not in ("http", "https", "ftp"):
@@ -156,9 +153,34 @@ def open_http(url: str, headers: Optional[Dict[str, str]] = None, timeout: float
         except Exception: pass
         raise
 
+def open_http(url: str, headers: Optional[Dict[str, str]] = None, timeout: float = 30,
+              proxy: str = "", proxy_user: str = "", proxy_pass: str = "",
+              method: str = "GET", body: Optional[bytes] = None,
+              follow_redirects: bool = False,
+              max_redirects: int = 10) -> http.client.HTTPResponse:
+    """发起请求并返回 HTTPResponse（调用方负责 resp.close()）。
+
+    follow_redirects=True 时逐跳跟随 301/302/303/307/308（最多 max_redirects 跳），
+    并把原请求的 method/headers（含 Range）带到最终地址；超过上限抛 DownloadError。
+    """
+    current = url
+    last = None
+    for _ in range(max_redirects + 1):
+        resp = _open_http_once(current, headers, timeout, proxy,
+                               proxy_user, proxy_pass, method, body)
+        last = resp
+        if follow_redirects and resp.status in (301, 302, 303, 307, 308):
+            loc = resp.getheader("location")
+            if loc:
+                resp.close()
+                current = urllib.parse.urljoin(current, loc)
+                continue
+        return resp
+    raise DownloadError("重定向次数过多", status_code=getattr(last, "status", None))
+
 def probe_url(url: str, headers: Optional[Dict[str, str]] = None, timeout: float = 30,
               proxy: str = "", proxy_user: str = "", proxy_pass: str = "",
-              method: str = "HEAD") -> Tuple[Dict[str, str], int, str]:
+              method: str = "HEAD", max_redirects: int = 10) -> Tuple[Dict[str, str], int, str]:
     """探测 URL，返回 (headers, status_code, final_url)。失败抛 DownloadError。"""
     resp = None
     try:
@@ -169,10 +191,13 @@ def probe_url(url: str, headers: Optional[Dict[str, str]] = None, timeout: float
         loc = hdrs.get("location")
         final_url = url
         if code in (301, 302, 303, 307, 308) and loc and loc != url:
+            if max_redirects <= 0:
+                raise DownloadError("重定向次数过多", status_code=code)
             new_url = urllib.parse.urljoin(url, loc)
             resp.close()
             return probe_url(new_url, headers=headers, timeout=timeout, proxy=proxy,
-                             proxy_user=proxy_user, proxy_pass=proxy_pass, method=method)
+                             proxy_user=proxy_user, proxy_pass=proxy_pass, method=method,
+                             max_redirects=max_redirects - 1)
         return hdrs, code, final_url
     except DownloadError:
         raise

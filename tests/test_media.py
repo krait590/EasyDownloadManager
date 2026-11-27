@@ -52,7 +52,8 @@ BASE = f"http://127.0.0.1:{_srv.server_address[1]}"
 def test_hls():
     from edm.hls import download_hls
     tmp = Path(tempfile.mkdtemp())
-    out = download_hls(BASE + "/master.m3u8", tmp / "m" / "movie", quality="1080p", timeout=10)
+    out = download_hls(BASE + "/master.m3u8", tmp / "m" / "movie", quality="1080p",
+                       timeout=10, ffmpeg_path="")
     assert out.exists() and out.stat().st_size == len(SEG_A) + len(SEG_B)
 
 def test_scraper():

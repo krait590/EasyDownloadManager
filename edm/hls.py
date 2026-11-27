@@ -356,7 +356,9 @@ class _HlsFetcher:
             if resp.status >= 400:
                 raise DownloadError(f"HLS request returned HTTP {resp.status}",
                                     status_code=resp.status)
-            data = resp.read()
+            data = resp.read(256 * 1024 * 1024 + 1)
+            if len(data) > 256 * 1024 * 1024:
+                raise DownloadError("HLS 响应过大，已中止", permanent=True)
         finally:
             resp.close()
         if byte_range:
@@ -541,7 +543,8 @@ def download_hls(m3u8_url: str, output_path: Path, quality: str = "auto",
         audio_rend = None
     if not video_job and not main_playlist.segments:
         raise DownloadError("HLS audio playlist is empty", permanent=True)
-    ffmpeg = ffmpeg_path or find_ffmpeg()
+    # None=自动探测；""=调用方显式禁用 ffmpeg（测试/无 ffmpeg 环境）
+    ffmpeg = find_ffmpeg() if ffmpeg_path is None else (ffmpeg_path or None)
     needs_mux = video_job and audio_playlist is not None
     if needs_mux and not ffmpeg:
         raise DownloadError(

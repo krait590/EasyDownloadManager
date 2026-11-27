@@ -43,10 +43,23 @@ def make_tray_image():
         return image.convert("RGBA").copy()
 
 
+def _fatal_dialog(message: str):
+    """启动期致命错误：用系统对话框呈现，避免 PyInstaller 原始 traceback 弹窗。"""
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(0, str(message), "EasyDownloadManager 启动失败", 0x10)
+    except Exception:
+        try:
+            print(message)
+        except Exception:
+            pass
+
+
 def create_tray(window, on_quit, link_manager=None):
     """在系统托盘创建图标（独立线程运行）。"""
     import pystray
-    items = [pystray.MenuItem("显示主窗口", lambda: window.show())]
+    # default=True：Windows 下双击托盘图标触发此项，直接拉起主窗口
+    items = [pystray.MenuItem("显示主窗口", lambda: window.show(), default=True)]
     if link_manager is not None:
         def send_clipboard():
             result = link_manager.send_clipboard_now()
@@ -130,7 +143,12 @@ def run():
             pass
         return
 
-    db = Database()
+    try:
+        db = Database()
+    except Exception as exc:
+        _fatal_dialog(str(exc))
+        mutex.release()
+        return
     config = Config(db)
     engine = DownloadManager(db, config)
 

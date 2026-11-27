@@ -11,6 +11,18 @@ from edm.database import Database
 from edm.engine import DownloadManager
 
 
+@pytest.fixture(autouse=True)
+def _isolated_secret_storage(tmp_path, monkeypatch):
+    """强制走 DPAPI 不可用时的本地 AES 回退，密钥写入临时目录，避免污染 APPDATA。"""
+    from edm import security
+    monkeypatch.setenv("EDM_SECRET_KEY_PATH", str(tmp_path / ".secret.key"))
+
+    def _unavailable(_data):
+        raise security.SecretProtectionError("DPAPI unavailable in test")
+
+    monkeypatch.setattr(security, "_dpapi_protect", _unavailable)
+
+
 class FakeComponents:
     def __init__(self, ytdlp="", ffmpeg=""):
         self._ytdlp = ytdlp

@@ -177,6 +177,15 @@ class Sniffer:
             self._pending = []
         return out
 
+    def export(self) -> List[Dict[str, Any]]:
+        """完整导出（含 cookie/user_agent），用于持久化到磁盘。"""
+        with self._lock:
+            items = [self._items[i] for i in self._order if i in self._items]
+        return [{"id": it.id, "url": it.url, "kind": it.kind, "filename": it.filename,
+                 "page_url": it.page_url, "mime": it.mime, "size": it.size,
+                 "referer": it.referer, "cookie": it.cookie, "user_agent": it.user_agent,
+                 "source": it.source, "ts": it.ts} for it in items]
+
 
 class _Handler(BaseHTTPRequestHandler):
     server_version = "EDMSniffer/2.0"

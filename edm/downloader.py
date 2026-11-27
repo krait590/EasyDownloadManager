@@ -9,14 +9,31 @@
 - 直接加密写入隐私空间（流式，不明文落盘）
 - FTP 下载（含 REST 续传）、SFTP（可选 paramiko）
 """
-import os, io, time, threading, hashlib, shutil, re, urllib.parse, socket
-from typing import Optional, Callable, Dict, List, Tuple, BinaryIO
+import os, io, time, threading, hashlib, shutil, re, json, urllib.parse, socket
+from typing import Optional, Callable, Dict, List, Tuple, BinaryIO, Any
 from pathlib import Path
 
 from . import httpclient
 from .httpclient import DownloadError, open_http, probe_url, guess_filename_from_url
+from .fsutil import sanitize_filename
 
 CHUNK = 64 * 1024
+# 分段 worker 对非永久错误的最大重试次数，超过即判定任务失败，避免无限重试卡死
+MAX_SEGMENT_RETRIES = 5
+# 每主机并发连接上限，避免对同一服务器开过多连接
+MAX_CONNECTIONS_PER_HOST = int(os.environ.get("EDM_MAX_CONN_PER_HOST", "6") or 6)
+_HOST_SEMAPHORES: Dict[str, threading.BoundedSemaphore] = {}
+_HOST_SEM_LOCK = threading.Lock()
+
+
+def _host_semaphore(url: str) -> threading.BoundedSemaphore:
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    with _HOST_SEM_LOCK:
+        sem = _HOST_SEMAPHORES.get(host)
+        if sem is None:
+            sem = threading.BoundedSemaphore(max(1, MAX_CONNECTIONS_PER_HOST))
+            _HOST_SEMAPHORES[host] = sem
+        return sem
 
 class RateLimiter:
     """令牌桶限速器（线程安全）。limit 单位 KB/s，0 表示不限速。"""
@@ -186,10 +203,63 @@ def _filename_from_content_disposition(cd: str, fallback: str) -> str:
     return fallback
 
 def _merge_parts(parts: List[Path], dest: Path):
-    with open(dest, "wb") as out:
-        for p in parts:
-            with open(p, "rb") as f:
-                shutil.copyfileobj(f, out, 1024 * 1024)
+    """按顺序合并分片，先写临时文件再原子替换，避免磁盘满留下半截成品。"""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + ".edmmerging")
+    try:
+        with open(tmp, "wb") as out:
+            for p in parts:
+                with open(p, "rb") as f:
+                    shutil.copyfileobj(f, out, 1024 * 1024)
+        os.replace(tmp, dest)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+
+def _validators(headers: Dict[str, str]) -> Dict[str, Any]:
+    return {"total": int(headers.get("content-length") or 0),
+            "etag": headers.get("etag", "") or "",
+            "last_modified": headers.get("last-modified", "") or ""}
+
+
+def _resume_matches(part_dir: Path, meta: Dict[str, Any]) -> bool:
+    """判断已有分片是否与当前远端一致；无记录/大小或校验值变化则视为不可续传。"""
+    path = part_dir / "resume.json"
+    if not path.exists():
+        return False
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    if int(old.get("total") or 0) != int(meta.get("total") or 0):
+        return False
+    for key in ("etag", "last_modified"):
+        a, b = str(old.get(key) or ""), str(meta.get(key) or "")
+        if a and b and a != b:
+            return False
+    return True
+
+
+def _write_resume_meta(part_dir: Path, meta: Dict[str, Any]) -> None:
+    try:
+        part_dir.mkdir(parents=True, exist_ok=True)
+        (part_dir / "resume.json").write_text(json.dumps(meta), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _free_bytes(path: Path) -> int:
+    p = path
+    while not p.exists() and p.parent != p:
+        p = p.parent
+    try:
+        return shutil.disk_usage(str(p)).free
+    except Exception:
+        return -1
 
 def download_file(task: dict, handle: DownloadHandle, part_dir: Path,
                   vault_cb: Optional[Callable] = None,
@@ -223,15 +293,24 @@ def download_file(task: dict, handle: DownloadHandle, part_dir: Path,
     total = int(resp_headers.get("content-length") or 0)
     accept_ranges = resp_headers.get("accept-ranges", "").lower()
     cd = resp_headers.get("content-disposition", "")
-    filename = task.get("filename") or _filename_from_content_disposition(cd, guess_filename_from_url(final_url))
+    raw_name = task.get("filename") or _filename_from_content_disposition(cd, guess_filename_from_url(final_url))
+    filename = sanitize_filename(raw_name)
     handle.total = total
 
+    to_vault = bool(task.get("to_vault")) and vault_cb is not None
     writer = _Writer(part_dir, to_vault=bool(task.get("to_vault")), vault_cb=vault_cb)
-    handle.downloaded = writer.total_existing() if not task.get("to_vault") else 0
+    meta = _validators(resp_headers)
+    if not to_vault:
+        if writer.total_existing() > 0 and not _resume_matches(part_dir, meta):
+            writer.cleanup()
+        _write_resume_meta(part_dir, meta)
+    handle.downloaded = writer.total_existing() if not to_vault else 0
     threads = max(1, min(32, int(task.get("threads") or 1)))
     limiter = RateLimiter(task.get("speed_limit") or 0)
     support_range = "bytes" in accept_ranges
-    to_vault = bool(task.get("to_vault")) and vault_cb is not None
+    if total > 0:
+        # 自适应分片：每段至少 512KB，小文件不开一堆连接
+        threads = min(threads, max(1, total // (512 * 1024)))
 
     final_path = None
     if not to_vault:
@@ -239,6 +318,14 @@ def download_file(task: dict, handle: DownloadHandle, part_dir: Path,
         final_path = Path(save) / filename
         if task.get("extra", {}).get("overwrite") and final_path.exists():
             final_path.unlink()
+        need = max(0, total - handle.downloaded)
+        free = _free_bytes(final_path.parent)
+        if total > 0 and free >= 0 and free < need + 65536:
+            raise DownloadError(f"磁盘空间不足：需要约 {need} 字节，剩余 {free} 字节", permanent=True)
+        if handle.downloaded > 0 and support_range:
+            validator = meta.get("etag") or meta.get("last_modified")
+            if validator:
+                headers["If-Range"] = validator
 
     try:
         if to_vault:
@@ -250,12 +337,28 @@ def download_file(task: dict, handle: DownloadHandle, part_dir: Path,
             return handle.result_path
 
         if single_stream or not (total > 0 and support_range and threads > 1):
-            # 单流下载
-            handle.segments = [{"index": 0, "start": 0, "end": total, "have": 0, "status": "下载中", "speed": 0.0}]
-            try:
-                _download_stream(task, handle, headers, None, limiter, writer=writer)
-            except RangeNotSupported:
-                pass
+            have = writer.existing(0) if not to_vault else 0
+            if total > 0 and have >= total:
+                handle.segments = [{"index": 0, "start": 0, "end": total, "have": total, "status": "完成", "speed": 0.0}]
+            elif have > 0 and support_range and total > have:
+                # 单流续传：只取剩余区间，避免旧前缀被重复追加
+                handle.segments = [{"index": 0, "start": 0, "end": total, "have": have, "status": "下载中", "speed": 0.0}]
+                try:
+                    _download_stream(task, handle, headers, (have, total), limiter, writer=writer, index=0)
+                except RangeNotSupported:
+                    writer.cleanup()
+                    handle.downloaded = 0
+                    handle.segments = [{"index": 0, "start": 0, "end": total, "have": 0, "status": "下载中", "speed": 0.0}]
+                    _download_stream(task, handle, headers, None, limiter, writer=writer)
+            else:
+                if have > 0:
+                    writer.cleanup()
+                    handle.downloaded = 0
+                handle.segments = [{"index": 0, "start": 0, "end": total, "have": 0, "status": "下载中", "speed": 0.0}]
+                try:
+                    _download_stream(task, handle, headers, None, limiter, writer=writer)
+                except RangeNotSupported:
+                    pass
             handle.segments[0]["status"] = "完成"
         else:
             # 分段下载
@@ -265,6 +368,7 @@ def download_file(task: dict, handle: DownloadHandle, part_dir: Path,
             except RangeNotSupported:
                 # 服务器不支持 Range → 单流重下
                 writer.cleanup()
+                handle.downloaded = 0
                 handle.request_resume()
                 handle.segments = [{"index": 0, "start": 0, "end": total, "have": 0, "status": "下载中", "speed": 0.0}]
                 _download_stream(task, handle, headers, None, limiter, writer=writer)
@@ -328,17 +432,26 @@ def _run_segments(task, handle, writer, ranges, limiter, headers):
                         return
                     if e.permanent or e.status_code in (401, 403, 404, 410):
                         raise
+                    seg["retries"] += 1
+                    if seg["retries"] >= MAX_SEGMENT_RETRIES:
+                        seg["status"] = "失败"
+                        raise DownloadError(
+                            f"分段 {index} 重试 {seg['retries']} 次仍失败: {e}",
+                            status_code=e.status_code) from e
                     seg["status"] = "重试"
                     seg["error"] = str(e)
-                    time.sleep(min(2.0, 0.5 * (seg["retries"] + 1)))
-                    seg["retries"] += 1
-                except Exception:
+                    time.sleep(min(2.0, 0.5 * seg["retries"]))
+                except Exception as exc:
                     if stop.is_set():
                         seg["status"] = "暂停"
                         return
+                    seg["retries"] += 1
+                    if seg["retries"] >= MAX_SEGMENT_RETRIES:
+                        seg["status"] = "失败"
+                        raise DownloadError(
+                            f"分段 {index} 重试 {seg['retries']} 次仍失败: {exc}") from exc
                     seg["status"] = "重试"
                     time.sleep(1.0)
-                    seg["retries"] += 1
         except Exception as e:
             stop.set()          # 通知其他线程停止
             errors.append(e)
@@ -364,8 +477,10 @@ def _download_stream(task, handle, headers, byte_range: Optional[Tuple[int, int]
     if byte_range:
         hdrs["Range"] = f"bytes={byte_range[0]}-{byte_range[1] - 1}"
     resp = None
+    sem = _host_semaphore(url)
+    sem.acquire()
     try:
-        resp = open_http(url, headers=hdrs, timeout=timeout, **proxy_args)
+        resp = open_http(url, headers=hdrs, timeout=timeout, follow_redirects=True, **proxy_args)
         code = resp.status
         if code == 416:
             raise RangeNotSupported("服务器返回 416（范围不可满足）", status_code=416)
@@ -373,6 +488,11 @@ def _download_stream(task, handle, headers, byte_range: Optional[Tuple[int, int]
             raise DownloadError(f"服务器返回 {code}", status_code=code, permanent=code in (401, 403, 404, 410))
         if byte_range and code == 200:
             raise RangeNotSupported("服务器忽略 Range，不支持分段下载", status_code=200)
+        if byte_range and code == 206:
+            content_range = (resp.getheader("content-range") or "").strip()
+            m = re.match(r"bytes\s+(\d+)-(\d+)/(\d+|\*)", content_range, re.I)
+            if m and int(m.group(1)) != byte_range[0]:
+                raise DownloadError(f"Content-Range 起点不符: {content_range}", permanent=False)
         read_len = 0
         while True:
             if handle.stop.is_set():
@@ -398,9 +518,17 @@ def _download_stream(task, handle, headers, byte_range: Optional[Tuple[int, int]
             if segment:
                 segment["have"] = segment.get("have", 0) + len(chunk)
                 segment["speed"] = handle.speed
+        expected = None
+        if byte_range:
+            expected = byte_range[1] - byte_range[0]
+        elif handle.total:
+            expected = int(handle.total)
+        if expected is not None and read_len != expected:
+            raise DownloadError(f"下载长度不符：期望 {expected} 字节，实际 {read_len} 字节", permanent=False)
         return read_len
     finally:
         if resp: resp.close()
+        sem.release()
 
 def _download_ftp(task, handle, part_dir) -> Path:
     import ftplib

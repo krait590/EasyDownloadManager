@@ -74,6 +74,8 @@ DEFAULT_CONFIG = {
     "clipboard_monitor": True,
     "clipboard_interval": 1.5,
     "category_auto_sort": False,
+    "auto_extract_archives": False,   # 下载完成后自动解压 zip/7z/rar
+    "auto_extract_delete": False,     # 解压后删除原压缩包
     "category_rules": CATEGORY_DEFAULTS,
     "categories_root": str(Path.home() / "Downloads"),
     # 分类保存目录：分类名 -> 目录。为空时回退到 categories_root/分类名

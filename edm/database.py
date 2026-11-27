@@ -3,6 +3,19 @@ from pathlib import Path
 from typing import Optional, List, Dict, Any
 from .config import data_dir
 
+class DatabaseError(Exception):
+    """数据库不可用（只读/损坏等）时抛出的可读异常。"""
+
+
+def _safe_json(value, default):
+    if not value:
+        return default
+    try:
+        parsed = json.loads(value)
+    except Exception:
+        return default
+    return parsed if isinstance(parsed, type(default)) else default
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS config (
     key TEXT PRIMARY KEY,
@@ -67,9 +80,17 @@ class Database:
         self._lock = threading.RLock()
         self.conn = sqlite3.connect(str(self.path), check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
-        self.conn.executescript(SCHEMA)
-        self.conn.commit()
-        self._migrate()
+        try:
+            self.conn.executescript(SCHEMA)
+            self.conn.commit()
+            self._migrate()
+        except sqlite3.OperationalError as exc:
+            msg = str(exc).lower()
+            if "readonly" in msg or "read-only" in msg:
+                raise DatabaseError(
+                    f"数据库不可写（{self.path}）：{exc}\n请检查该文件/目录权限，或先关闭占用它的程序后重试。"
+                ) from exc
+            raise
 
     def _migrate(self):
         """通过 PRAGMA user_version 做增量迁移，并把旧敏感字段迁出明文列。"""
@@ -204,9 +225,9 @@ class Database:
         r["to_vault"] = bool(r["to_vault"])
         r["antivirus"] = bool(r["antivirus"])
         r["stealth"] = bool(r["stealth"])
-        r["threads_info"] = json.loads(r["threads_info"]) if r["threads_info"] else []
-        r["response_headers"] = json.loads(r["response_headers"]) if r["response_headers"] else {}
-        extra = json.loads(r["extra"]) if r["extra"] else {}
+        r["threads_info"] = _safe_json(r["threads_info"], [])
+        r["response_headers"] = _safe_json(r["response_headers"], {})
+        extra = _safe_json(r["extra"], {})
         try:
             payload = security.unprotect_json(r.get("secrets") or "")
         except Exception:

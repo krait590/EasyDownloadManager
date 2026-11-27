@@ -159,6 +159,14 @@
           <div class="row-label">杀毒扫描</div>
           <Toggle :checked="!!cfg.antivirus_scan" @update:checked="v => save('antivirus_scan', v)" />
         </div>
+        <div class="row">
+          <div class="row-label">下载后自动解压</div>
+          <Toggle :checked="!!cfg.auto_extract_archives" @update:checked="v => save('auto_extract_archives', v)" />
+        </div>
+        <div class="row">
+          <div class="row-label">解压后删除压缩包</div>
+          <Toggle :checked="!!cfg.auto_extract_delete" @update:checked="v => save('auto_extract_delete', v)" />
+        </div>
       </div>
 
       <!-- 高级 -->
@@ -258,6 +266,7 @@ const cfg = reactive({
   category_auto_sort: false, categories_root: '',
   proxy: '', proxy_user: '', proxy_pass: '', user_agent: '',
   after_all_complete: 'none', snapshot_enabled: false, antivirus_scan: false,
+  auto_extract_archives: false, auto_extract_delete: false,
   vault_enabled: false, vault_level: 'aes128', stealth_mode: false,
   sniff_enabled: true, sniff_port: 8765, tray_icon_hidden: false,
   link_enabled: true, link_name: ''

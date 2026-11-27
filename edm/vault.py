@@ -488,15 +488,28 @@ class Vault:
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
-    def change_level(self, new_level: str):
-        """升级/降级加密级别（需先通过 change_password 或直接重加密）。"""
+    def change_level(self, new_level: str, password: str = ""):
+        """切换加密级别：用当前密码解密全部文件后按新级别重新加密。"""
         if not self.is_mounted():
             raise VaultError("隐私空间未挂载")
         if new_level == self.level:
             return
-        old_key = self._key; old_xor = self._xor_key; old_level = self.level
+        if not password:
+            raise VaultError("切换加密强度需要当前密码")
+        prev = (self._key, self._xor_key, self.level, self.iterations)
+        # 1) 用当前级别验证密码
+        try:
+            self._derive_keys(password)
+            m = json.loads(self.meta_path.read_text(encoding="utf-8"))
+            verifier = bytes.fromhex(m.get("verifier", ""))
+            if self._decrypt_bytes(verifier) != b"EDM_VAULT_CHECK" * 4:
+                raise VaultError("密码错误")
+        except Exception:
+            self._key, self._xor_key, self.level, self.iterations = prev
+            raise
+        # 2) 用当前密钥解密全部文件
         entries = self.db.list_vault_entries()
-        plain = {}
+        plain = []
         for r in entries:
             enc_path = self.files_dir / r["enc_name"]
             data = bytearray()
@@ -504,27 +517,38 @@ class Vault:
                 fin.read(len(MAGIC) + 1)
                 while True:
                     pt = self._read_chunk(fin)
-                    if pt is None: break
+                    if pt is None:
+                        break
                     data += pt
-            plain[_deobfuscate_name(r["original_name"], old_xor or b"")] = bytes(data)
+            plain.append((r["id"], _deobfuscate_name(r["original_name"], self._xor_key or b""), bytes(data)))
+        # 3) 按新级别重新派生密钥
         self.level = new_level
         self.iterations = ITER_HIGH if new_level == VaultLevel.AES256.value else ITER_STANDARD
-        # 从当前密码重新派生：需要记住密码。这里使用 meta 中保存的派生参数重新派生 —— 需要用户密码，
-        # 因此 GUI 层在调用前用 current password 派生。此处假设 _key 已按新 level 派生。
-        for name, data in plain.items():
+        self._derive_keys(password)
+        # 4) 重新加密，并逐条更新各自的索引记录
+        for entry_id, name, data in plain:
             enc_name = secrets.token_hex(8) + ".enc"
-            enc_path = self.files_dir / enc_name
-            with open(enc_path, "wb") as fout:
+            with open(self.files_dir / enc_name, "wb") as fout:
                 fout.write(self._stream_header())
                 for i in range(0, len(data), CHUNK_SIZE):
                     self._write_chunk(fout, data[i:i + CHUNK_SIZE])
             obf = _obfuscate_name(name, self._xor_key or b"")
-            self.db.execute("UPDATE vault_index SET original_name=?, enc_name=?, level=? WHERE id=?",
-                            (obf, enc_name, new_level, entries[0]["id"]))
-        # 更新 meta
+            self.db.execute(
+                "UPDATE vault_index SET original_name=?, enc_name=?, level=? WHERE id=?",
+                (obf, enc_name, new_level, entry_id))
+        # 5) 更新校验器与 meta
+        verifier = self._encrypt_bytes(b"EDM_VAULT_CHECK" * 4)
         m = json.loads(self.meta_path.read_text(encoding="utf-8"))
-        m["level"] = new_level; m["iterations"] = self.iterations
+        m["level"] = new_level
+        m["iterations"] = self.iterations
+        m["verifier"] = verifier.hex()
         self.meta_path.write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
+        # 6) 清理旧密文文件
+        for r in entries:
+            try:
+                (self.files_dir / r["enc_name"]).unlink()
+            except OSError:
+                pass
 
     def destroy(self):
         """销毁隐私空间：多次覆写后删除目录与数据库索引。"""

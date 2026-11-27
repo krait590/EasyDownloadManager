@@ -14,6 +14,7 @@
 import os, io, re, time, socket, struct, hashlib, random, threading, urllib.parse
 from pathlib import Path
 from typing import Optional, Dict, List, Tuple, Callable
+from .fsutil import sanitize_filename, sanitize_relpath
 
 BLOCK = 16 * 1024          # peer wire 请求块大小
 META_PIECE = 16 * 1024     # ut_metadata 元数据分片大小
@@ -129,11 +130,12 @@ class Torrent:
         # 文件列表
         self.files: List[Tuple[str, int]] = []   # (相对路径, 大小)
         if b"length" in info:
-            self.files.append((self.name, info[b"length"]))
+            self.files.append((sanitize_filename(self.name), info[b"length"]))
         else:
             for f in info.get(b"files", []):
                 parts = [p.decode("utf-8", errors="replace") for p in f.get(b"path", [])]
-                self.files.append((os.path.join(*parts) if parts else self.name, f.get(b"length", 0)))
+                rel = sanitize_relpath(parts, fallback=sanitize_filename(self.name))
+                self.files.append((rel, f.get(b"length", 0)))
         self.total = sum(s for _, s in self.files)
         self.num_pieces = len(self.pieces)
 

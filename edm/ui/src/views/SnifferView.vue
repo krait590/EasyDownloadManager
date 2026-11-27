@@ -1,6 +1,6 @@
 <template>
   <div>
-    <PageHeader title="资源嗅探" subtitle="由浏览器扩展按标签页扫描，不开放本机端口">
+    <PageHeader title="资源嗅探" subtitle="浏览器扩展自动收集媒体，可勾选批量下载">
       <template #actions>
         <button class="link-button" @click="$router.push('/browser')"><Puzzle :size="14" /> 浏览器集成</button>
       </template>
@@ -22,17 +22,22 @@
 
       <section class="card">
         <div class="list-heading">
-          <span>主程序内存中的嗅探记录</span>
-          <span>{{ items.length }} 项</span>
+          <label class="select-all">
+            <input type="checkbox" :checked="allSelected" :disabled="!items.length" @change="toggleAll($event.target.checked)" />
+            <span>全选</span>
+            <span class="muted">已选 {{ selected.size }}/{{ items.length }}</span>
+          </label>
+          <button class="small-button" :disabled="!selected.size" @click="doBatch"><Download :size="13" /> 批量下载</button>
         </div>
         <div v-if="!items.length" class="empty-sniff">
           <Radar :size="28" />
-          <strong>扩展弹窗是资源列表的入口</strong>
-          <p>只有用户点击下载后，EDM 才会创建任务。固定 HTTP 服务、CORS 通配和端口配置已移除。</p>
+          <strong>浏览器扩展会自动收集媒体</strong>
+          <p>播放网页视频后，扩展把 m3u8/mpd/mp4 等资源推送到这里；记录会持久化，重启后保留。</p>
           <button class="primary-button" @click="$router.push('/browser')">查看扩展状态</button>
         </div>
         <div v-else class="sniff-list">
           <div v-for="item in items" :key="item.id" class="sniff-row">
+            <input type="checkbox" :checked="selected.has(item.id)" @change="toggleOne(item.id, $event.target.checked)" />
             <component :is="typeIconFor(item.filename)" :size="18" />
             <div class="sniff-main">
               <strong :title="item.url">{{ item.filename || filenameFromUrl(item.url) }}</strong>
@@ -49,7 +54,7 @@
 </template>
 
 <script setup>
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { Download, Puzzle, Radar, X } from 'lucide-vue-next'
 import { call } from '../api/bridge'
 import { fmtSize } from '../utils/format'
@@ -57,7 +62,22 @@ import { filenameFromUrl, typeIconFor } from '../utils/fileIcons'
 import PageHeader from '../components/PageHeader.vue'
 
 const items = ref([])
+const selected = reactive(new Set())
 let off = null
+
+const allSelected = computed(() =>
+  items.value.length > 0 && items.value.every(item => selected.has(item.id))
+)
+
+function toggleAll(checked) {
+  selected.clear()
+  if (checked) items.value.forEach(item => selected.add(item.id))
+}
+
+function toggleOne(id, checked) {
+  if (checked) selected.add(id)
+  else selected.delete(id)
+}
 
 function domainOf(url) {
   try { return new URL(url).hostname } catch { return '' }
@@ -65,7 +85,25 @@ function domainOf(url) {
 
 async function load() {
   const response = await call('sniff_list')
-  if (response?.ok) items.value = response.items || []
+  if (response?.ok) {
+    items.value = response.items || []
+    for (const id of [...selected]) {
+      if (!items.value.some(item => item.id === id)) selected.delete(id)
+    }
+  }
+}
+
+async function doBatch() {
+  const ids = [...selected]
+  if (!ids.length) return
+  const response = await call('sniff_batch_download', ids)
+  window.EDM.emit('notification', response?.ok
+    ? { title: '批量下载', message: `已加入 ${response.count} 个任务` }
+    : { title: '批量下载失败', message: response?.error || 'sniff_batch_download' })
+  if (response?.ok) {
+    selected.clear()
+    load()
+  }
 }
 
 async function doDownload(item) {
@@ -112,7 +150,9 @@ onUnmounted(() => { if (off) off() })
 .empty-sniff strong { color: var(--text); font-size: 13px; }
 .empty-sniff p { margin: 0 0 7px; max-width: 520px; font-size: 10px; line-height: 1.6; }
 .sniff-list { margin-top: 12px; display: flex; flex-direction: column; gap: 5px; }
-.sniff-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) 80px auto 30px; align-items: center; gap: 9px; padding: 8px 9px; border-radius: 8px; background: var(--hover); font-size: 10px; color: var(--text-dim); }
+.select-all { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.select-all .muted { color: var(--text-dim); }
+.sniff-row { display: grid; grid-template-columns: 18px 22px minmax(0, 1fr) 80px auto 30px; align-items: center; gap: 9px; padding: 8px 9px; border-radius: 8px; background: var(--hover); font-size: 10px; color: var(--text-dim); }
 .sniff-row > svg { color: var(--primary); }
 .sniff-main { min-width: 0; display: flex; flex-direction: column; }
 .sniff-main strong, .sniff-main span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

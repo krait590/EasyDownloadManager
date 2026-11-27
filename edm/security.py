@@ -77,6 +77,9 @@ def _dpapi_unprotect(data: bytes) -> bytes:
 
 
 def _local_key_path() -> Path:
+    override = os.environ.get("EDM_SECRET_KEY_PATH")
+    if override:
+        return Path(override)
     from .config import data_dir
     return data_dir() / ".secret.key"
 
@@ -89,14 +92,14 @@ def _local_key() -> bytes:
             return raw
     except OSError:
         pass
-    path.parent.mkdir(parents=True, exist_ok=True)
-    key = secrets.token_bytes(32)
-    path.write_bytes(key)
     try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        key = secrets.token_bytes(32)
+        path.write_bytes(key)
         os.chmod(path, 0o600)
-    except OSError:
-        pass
-    return key
+        return key
+    except OSError as exc:
+        raise SecretProtectionError(f"无法创建本地密钥文件 {path}: {exc}") from exc
 
 
 def _local_protect(data: bytes) -> bytes:
@@ -116,7 +119,11 @@ def protect_bytes(data: bytes) -> str:
     if not data:
         return ""
     if _is_windows():
-        return DPAPI_PREFIX + base64.urlsafe_b64encode(_dpapi_protect(data)).decode("ascii")
+        try:
+            return DPAPI_PREFIX + base64.urlsafe_b64encode(_dpapi_protect(data)).decode("ascii")
+        except SecretProtectionError:
+            # 受限上下文/无用户配置时降级到本地 AES-GCM，明文不落库
+            pass
     return LOCAL_PREFIX + base64.urlsafe_b64encode(_local_protect(data)).decode("ascii")
 
 

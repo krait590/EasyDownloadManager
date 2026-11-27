@@ -143,10 +143,49 @@ class DownloadManager:
 
     # ---------- 生命周期 ----------
     def start(self):
+        self._load_sniffer()
+        self.sniffer.on_change = self._on_sniffer_change
         self._worker = threading.Thread(target=self._run_worker, daemon=True)
         self._worker.start()
         if self.config.get("sniff_enabled", True):
             self.start_sniffer()
+
+    def _sniffer_path(self) -> Path:
+        return self.data_dir / "sniffer.json"
+
+    def _load_sniffer(self):
+        try:
+            data = json.loads(self._sniffer_path().read_text(encoding="utf-8"))
+        except Exception:
+            return
+        raw = data.get("items") if isinstance(data, dict) else data
+        items = []
+        for d in raw or []:
+            try:
+                if isinstance(d, dict) and d.get("url"):
+                    items.append(sniffer_mod.SniffItem.from_dict(d))
+            except Exception:
+                continue
+        if items:
+            self.sniffer.add_many(items)
+
+    def _on_sniffer_change(self):
+        self.events.emit("sniff_changed")
+        try:
+            threading.Thread(target=self._save_sniffer, daemon=True).start()
+        except Exception:
+            pass
+
+    def _save_sniffer(self):
+        try:
+            path = self._sniffer_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_text(json.dumps({"items": self.sniffer.export()}, ensure_ascii=False),
+                           encoding="utf-8")
+            os.replace(tmp, path)
+        except OSError:
+            pass
 
     def start_sniffer(self) -> bool:
         """启动本地嗅探服务（供浏览器扩展对接）。返回是否成功。"""
@@ -276,10 +315,10 @@ class DownloadManager:
         dst.write_bytes(raw)
         extra["torrent_path"] = str(dst)
 
-    def add_task(self, task: DownloadTask) -> str:
+    def add_task(self, task: DownloadTask, *, paused: bool = False) -> str:
         t = task.to_dict()
         t["id"] = str(uuid.uuid4())
-        t["status"] = TaskStatus.QUEUED.value
+        t["status"] = TaskStatus.PAUSED.value if paused else TaskStatus.QUEUED.value
         stealth = bool(self.config.get("stealth_mode"))
         t["stealth"] = stealth
         if stealth:
@@ -287,6 +326,9 @@ class DownloadManager:
         private = bool(t.get("to_vault") or stealth)
         if private:
             t["engine"] = "internal"
+            scheme = (t.get("url") or "").split(":", 1)[0].lower()
+            if scheme in ("ftp", "sftp"):
+                raise RuntimeError("隐私空间暂不支持 FTP/SFTP 下载，请改用普通下载或关闭隐私空间")
         if t.get("to_vault") and not self.vault.exists():
             raise RuntimeError("隐私空间尚未创建，请先在设置中创建并挂载")
         if t.get("to_vault") and not self.vault.is_mounted():
@@ -299,7 +341,8 @@ class DownloadManager:
             self.db.save_task(t)
         with self._lock:
             self.tasks[t["id"]] = t
-            self._queue.append(t["id"])
+            if not paused:
+                self._queue.append(t["id"])
         self.events.emit("task_added", t["id"])
         return t["id"]
 
@@ -476,6 +519,12 @@ class DownloadManager:
         now_dt = time.strftime("%Y-%m-%d %H:%M")
         now_ts = time.time()
         with self._lock:
+            # 清理已完成/失败/删除的僵尸条目，避免队列随会话无限增长
+            self._queue[:] = [
+                qid for qid in self._queue
+                if qid in self.tasks
+                and self.tasks[qid].get("status") in (TaskStatus.QUEUED.value, TaskStatus.RUNNING.value)
+            ]
             candidates = []
             for index, tid in enumerate(self._queue):
                 t = self.tasks.get(tid)
@@ -493,21 +542,30 @@ class DownloadManager:
             self._active[candidate] = True
         threading.Thread(target=self._execute, args=(candidate,), daemon=True).start()
 
-    def _start_task(self, tid: str):
-        t = self.tasks.get(tid)
-        if not t: return
-        t.setdefault("extra", {}).pop("retry_at", None)
-        t["status"] = TaskStatus.RUNNING.value
-        t["started_at"] = time.time()
+    def _start_task(self, tid: str) -> bool:
+        with self._lock:
+            t = self.tasks.get(tid)
+            if not t:
+                return False
+            if t.get("status") != TaskStatus.QUEUED.value:
+                # 在选择与启动之间被暂停/删除，尊重最新状态
+                return False
+            t.setdefault("extra", {}).pop("retry_at", None)
+            t["status"] = TaskStatus.RUNNING.value
+            t["started_at"] = time.time()
         self.update_task(tid)
         self.events.emit("task_updated", tid)
+        return True
 
     def _execute(self, tid: str):
         t = self.tasks.get(tid)
         if not t:
             with self._lock: self._active.pop(tid, None)
             return
-        self._start_task(tid)
+        if not self._start_task(tid):
+            with self._lock:
+                self._active.pop(tid, None)
+            return
         part_dir = self._temp_dir() / tid
         part_dir.mkdir(parents=True, exist_ok=True)
         handle = DownloadHandle(t, progress_cb=lambda: self._on_progress(tid),
@@ -541,6 +599,7 @@ class DownloadManager:
                     except Exception as exc:
                         t["engine"] = "internal"
                         t.setdefault("extra", {})["aria2_fallback"] = str(exc)[:500]
+                        t["extra"]["overwrite"] = True
                         self.events.emit("notification", "aria2 不可用，已切换内置引擎",
                                          str(exc)[:200])
                         result = self._run_internal(tid, handle, part_dir)
@@ -1079,6 +1138,23 @@ class DownloadManager:
             self.events.emit("notification", "下载完成", t.get("filename", ""))
         self.events.emit("task_updated", tid)
         self.events.emit("task_finished", tid, t["status"])
+        if (final_status == TaskStatus.COMPLETED.value and not t.get("to_vault")
+                and self.config.get("auto_extract_archives", False) and path):
+            try:
+                from .archive import ARCHIVE_EXTS
+                if Path(path).suffix.lower() in ARCHIVE_EXTS:
+                    threading.Thread(target=self._auto_extract, args=(Path(path), tid), daemon=True).start()
+            except Exception:
+                pass
+
+    def _auto_extract(self, path: Path, tid: str):
+        try:
+            from .archive import extract_archive
+            dest = extract_archive(path, delete=bool(self.config.get("auto_extract_delete", False)))
+            self.events.emit("notification", "自动解压完成", str(dest))
+            self.events.emit("task_updated", tid)
+        except Exception as exc:
+            self.events.emit("notification", "自动解压失败", str(exc)[:200])
 
     def _finish_vault_task(self, tid: str):
         """隐私任务完成后只从主可见集合移除，元数据仍保存在加密索引。"""
@@ -1098,7 +1174,11 @@ class DownloadManager:
     def _on_pause(self, tid: str):
         t = self.tasks.get(tid)
         if not t: return
-        t["status"] = TaskStatus.PAUSED.value
+        with self._lock:
+            if t.get("status") == TaskStatus.QUEUED.value:
+                # 用户已在收尾前点了继续，不要把排队状态覆盖回暂停
+                return
+            t["status"] = TaskStatus.PAUSED.value
         self.update_task(tid)
         self.events.emit("task_updated", tid)
         self.events.emit("task_finished", tid, TaskStatus.PAUSED.value)
@@ -1106,6 +1186,18 @@ class DownloadManager:
     def _on_failure(self, tid: str, exc: Exception):
         t = self.tasks.get(tid)
         if not t: return
+        extra_early = t.setdefault("extra", {})
+        mirrors = list(extra_early.get("mirrors") or [])
+        if mirrors and not bool(getattr(exc, "permanent", False)):
+            t["url"] = mirrors.pop(0)
+            extra_early["mirrors"] = mirrors
+            extra_early.pop("retry_count", None)
+            extra_early.pop("retry_at", None)
+            t["status"] = TaskStatus.QUEUED.value
+            self.update_task(tid)
+            self.events.emit("notification", "切换镜像源", str(t["url"])[:200])
+            self.events.emit("task_updated", tid)
+            return
         code = getattr(exc, "status_code", None)
         msg = str(exc) or type(exc).__name__
         t["error"] = msg
