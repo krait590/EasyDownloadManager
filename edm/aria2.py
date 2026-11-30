@@ -241,6 +241,11 @@ def _aria_options(task: dict, config) -> dict:
     filename = Path(str(task.get("filename") or "download")).name
     if filename and task.get("task_type") != "bt":
         options["out"] = filename
+        # aria2 的 allow-overwrite=true 会让 continue=true 失效；存在 .aria2
+        # 控制文件时改为不覆盖，才能从上次中断处续传。
+        target = Path(save_path or ".") / filename
+        if target.with_name(target.name + ".aria2").exists():
+            options["allow-overwrite"] = "false"
     if task.get("user_agent"):
         options["user-agent"] = str(task["user_agent"])
     if task.get("referer"):

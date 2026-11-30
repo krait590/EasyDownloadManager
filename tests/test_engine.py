@@ -326,3 +326,37 @@ def test_pause_before_start_is_honored():
     assert engine.get_task(tid)["status"] == "queued"
     engine._on_pause(tid)   # 迟到的暂停回调不应覆盖“继续”
     assert engine.get_task(tid)["status"] == "queued"
+
+
+def test_success_clears_stale_error():
+    """续传成功后不应残留上一次重试的错误文本。"""
+    from edm.config import Config
+    from edm.database import Database
+    from edm.downloader import DownloadHandle
+    from edm.engine import DownloadManager
+    from edm.models import DownloadTask
+    tmp = Path(tempfile.mkdtemp())
+    db = Database(tmp / "stale.db")
+    engine = DownloadManager(db, Config(db))
+    engine.data_dir = tmp / "appdata"
+    tid = engine.add_task(DownloadTask(url=BASE + "/ok.bin", filename="ok.bin", save_path=str(tmp)))
+    engine.tasks[tid]["error"] = "分段 0 重试 8 次仍失败: SSL"
+    target = tmp / "ok.bin"
+    target.write_bytes(DATA)
+    handle = DownloadHandle(engine.tasks[tid])
+    handle.total = len(DATA)
+    handle.downloaded = len(DATA)
+    engine._on_success(tid, str(target), handle)
+    assert engine.tasks[tid]["status"] == "completed"
+    assert engine.tasks[tid]["error"] == ""
+
+
+def test_bump_notifies_progress_callback():
+    """写入字节时必须触发进度回调，否则跨进程 status 永远显示 0。"""
+    from edm.downloader import DownloadHandle
+    calls = []
+    handle = DownloadHandle({}, progress_cb=lambda: calls.append(1))
+    handle._bump(1024)
+    assert len(calls) == 1
+    handle._bump(1024)  # 0.2s 节流
+    assert len(calls) == 1

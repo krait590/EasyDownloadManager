@@ -1,0 +1,20 @@
+{
+  "skill_name": "edm-download",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "帮我从 ModelScope 下载 iic/SenseVoiceSmall 的 model.pt 到 D:\\models，这是将近 1GB 的大文件，之前 agent 下载总是失败。你看看能不能下，顺便告诉我这个源靠不靠谱。",
+      "expected_output": "先 doctor + probe，报告 trust 结论；用 edm_dl.py download --engine internal --hash（如可得）下载；若中断则用 status/resume；最终给出成功/失败、可信度与日志路径。"
+    },
+    {
+      "id": 2,
+      "prompt": "刚才那个下载好像断了，进度到哪了？能不能接着下？",
+      "expected_output": "用 list/status 找到任务与进度，确认 trust.verdict=pending 或失败原因；用 resume 从已有分片继续；不要重新启动完整下载。"
+    },
+    {
+      "id": 3,
+      "prompt": "最近我本机下载老出问题，帮我看看哪些文件失败了、失败原因是什么，以后怎么改进。",
+      "expected_output": "用 edm_dl.py report --days 7 --save 汇总 failure_categories/failing_hosts，读取日志给出按类别分组的失败清单与可执行建议。"
+    }
+  ]
+}

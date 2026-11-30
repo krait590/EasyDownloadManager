@@ -2,7 +2,7 @@
 
 不依赖 requests，全部基于 socket + http.client，便于精确控制超时、限速与线程。
 """
-import socket, ssl, base64, http.client, urllib.parse
+import socket, ssl, base64, http.client, urllib.parse, re
 from typing import Optional, Tuple, Dict
 
 class DownloadError(Exception):
@@ -205,6 +205,63 @@ def probe_url(url: str, headers: Optional[Dict[str, str]] = None, timeout: float
         raise DownloadError(f"连接失败: {e}") from e
     finally:
         if resp: resp.close()
+
+def probe_download(url: str, headers: Optional[Dict[str, str]] = None, timeout: float = 30,
+                   proxy: str = "", proxy_user: str = "", proxy_pass: str = "",
+                   max_redirects: int = 10) -> Tuple[Dict[str, str], int, str]:
+    """探测可下载资源的真实大小/Range 能力。
+
+    有些 CDN（例如 ModelScope 的文件解析接口）HEAD 返回 200 但没有 Content-Length、
+    也没有 Accept-Ranges，直接按 HEAD 结果下载会退化成 0 字节单流且无法续传。
+    这里在 HEAD 信息不足时用 `GET Range: bytes=0-0` 只取 1 字节补探，随后立即关闭连接。
+    """
+    hdrs, code, final_url = probe_url(
+        url, headers=headers, timeout=timeout, proxy=proxy,
+        proxy_user=proxy_user, proxy_pass=proxy_pass, method="HEAD",
+        max_redirects=max_redirects)
+    total = int(hdrs.get("content-length") or 0)
+    ranges = "bytes" in hdrs.get("accept-ranges", "").lower()
+    if code < 400 and total > 0 and ranges:
+        return hdrs, code, final_url
+
+    probe_headers = dict(headers or {})
+    probe_headers["Range"] = "bytes=0-0"
+    resp = None
+    try:
+        resp = open_http(final_url, headers=probe_headers, timeout=timeout,
+                         proxy=proxy, proxy_user=proxy_user, proxy_pass=proxy_pass,
+                         follow_redirects=True, max_redirects=max_redirects)
+        if resp.status >= 400:
+            return hdrs, code, final_url
+        extra = {k.lower(): v for k, v in resp.getheaders()}
+        try:
+            resp.read(1)  # 只消费 1 字节，不把整个文件读进内存
+        except Exception:
+            pass
+        merged = dict(hdrs) if code < 400 else {}
+        if code >= 400:
+            merged.update(extra)
+        total2 = 0
+        content_range = extra.get("content-range", "")
+        m = re.match(r"bytes\s+\d+-\d+/(\d+|\*)", content_range, re.I)
+        if m and m.group(1) != "*":
+            total2 = int(m.group(1))
+        if resp.status == 206:
+            merged["accept-ranges"] = "bytes"
+        if total2 > total:
+            merged["content-length"] = str(total2)
+        for key in ("content-type", "content-disposition", "etag", "last-modified"):
+            if extra.get(key) and not merged.get(key):
+                merged[key] = extra[key]
+        return merged, 200, final_url
+    except DownloadError:
+        return hdrs, code, final_url
+    except Exception as exc:
+        raise DownloadError(f"连接失败: {exc}") from exc
+    finally:
+        if resp:
+            resp.close()
+
 
 def tcp_latency(host: str, port: int = 443, timeout: float = 10, tls: bool = True,
                 proxy: str = "", proxy_user: str = "", proxy_pass: str = "") -> float:

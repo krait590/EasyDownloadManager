@@ -447,6 +447,8 @@ class DownloadManager:
         if t.get("to_vault") or t.get("stealth"):
             self.events.emit("vault_changed")
         else:
+            # 删除任务时一并清理可能保留的分片，避免失败任务长期占用磁盘。
+            shutil.rmtree(self._temp_dir() / task_id, ignore_errors=True)
             self.events.emit("task_removed", task_id)
 
     def delete_completed_file(self, task_id: str) -> bool:
@@ -604,6 +606,7 @@ class DownloadManager:
                                          str(exc)[:200])
                         result = self._run_internal(tid, handle, part_dir)
                 else:
+                    t["engine"] = "internal"
                     result = self._run_internal(tid, handle, part_dir)
             if t.get("to_vault") or t.get("stealth"):
                 self._secure_cleanup_dir(part_dir)
@@ -627,7 +630,11 @@ class DownloadManager:
                 if not private_cleaned:
                     self._secure_cleanup_dir(part_dir)
             else:
-                shutil.rmtree(part_dir, ignore_errors=True)
+                status = t.get("status") or ""
+                resumable = (t.get("task_type") == "file" and not t.get("to_vault")
+                             and status in ("queued", "paused", "failed"))
+                if not resumable:
+                    shutil.rmtree(part_dir, ignore_errors=True)
             self._maybe_power_action()
 
     # ---------- 各类任务执行 ----------
@@ -1086,6 +1093,9 @@ class DownloadManager:
                     self._record_error(t, "哈希校验失败", 0, "文件内容不完整或被篡改，请重新下载")
             except Exception as e:
                 t["error"] = f"哈希校验出错: {e}"
+        # 续传成功等情况下，历史失败信息不应再污染最终状态。
+        if final_status == TaskStatus.COMPLETED.value and t.get("error"):
+            t["error"] = ""
         # 快照
         if (ttype in ("file", "hls", "dash", "ytdlp", "mirror", "bt") and not t.get("stealth")
                 and not t.get("to_vault")

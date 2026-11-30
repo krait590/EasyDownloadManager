@@ -11,3 +11,6 @@ review.md
 .playwright-mcp/
 installer/*.exe
 assets/update_public_key.txt
+# 本机私有工作记录与构建日志：不进入公开仓库
+.workbuddy/
+build_installer.log

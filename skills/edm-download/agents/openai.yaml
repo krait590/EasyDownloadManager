@@ -1,0 +1,5 @@
+interface:
+  display_name: "EDM 下载器（大文件/续传/日志）"
+  short_description: "本机统一下载入口：断点续传、可信度判断、失败日志"
+policy:
+  allow_implicit_invocation: true

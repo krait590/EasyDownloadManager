@@ -1,0 +1,118 @@
+---
+name: edm-download
+description: "本机 EasyDownloadManager 的统一下载技能。任何需要下载文件、模型权重、数据集、安装包、大文件，或遇到 agent 下载失败、下载中断、想续传、想知道下载进度/可信度、想查哪些文件下载失败及原因的任务，都应优先使用本技能，而不是自己写 curl/requests/wget 或重新实现下载逻辑。支持断点续传、失败自动重试、哈希校验、跨进程进度查询、结构化日志与失败分类。用户说'下载''拉模型''下载失败''续传''这个链接靠不靠谱'或给出 URL 要求保存到本地时，都使用本技能。"
+metadata:
+  agent_created: true
+---
+
+# EDM Download
+
+本机统一的下载入口。它把 `E:\EasyDownloadManager` 的下载引擎包装成 agent 可直接调用的命令，并把每次探测、开始、进度、失败、成功都写进共享应用日志。
+
+**优先使用本技能处理下载**，不要临时手写 `curl` / `requests` / `Invoke-WebRequest` / `wget`。手写方案会漏掉这台机器上已经被验证过的断点续传和 CDN 探测逻辑（例如 ModelScope 的 HEAD 不返回 `Content-Length`，旧逻辑会把 936 MB 文件当成 0 字节不可续传）。
+
+## 0. 先确认环境
+
+```bash
+python "<SKILL_DIR>/scripts/edm_dl.py" doctor
+```
+
+`<SKILL_DIR>` 是本技能目录。输出是单行 JSON；`ready=true` 即可继续。若 `aria2` 为 false 属正常，内部引擎可用。如果报 `下载器目录` 不存在，检查 `E:\EasyDownloadManager` 或设置环境变量 `EDM_HOME`。
+
+## 1. 标准流程
+
+### 大文件先探测
+
+```bash
+python "<SKILL_DIR>/scripts/edm_dl.py" probe "<URL>" --proxy http://127.0.0.1:7897
+```
+
+返回里的 `trust` 字段直接告诉 agent 这个源是否可行：
+
+| verdict | 含义 | agent 应该怎么做 |
+|---|---|---|
+| `trusted` | 2xx + 已知大小 + 支持 Range + HTTPS | 可以直接下载；已知校验值时带上 `--hash` |
+| `caution` | 可下但缺一项（如不支持续传/明文 HTTP） | 告知用户风险后再下 |
+| `untrusted` | 探测失败、非 2xx 或大小未知 | 不要直接开大文件下载，先换源或补鉴权 |
+
+### 下载
+
+```bash
+python "<SKILL_DIR>/scripts/edm_dl.py" download "<URL>" \
+  -o "D:\models" --name model.pt \
+  --engine internal --threads 8 --hash sha256:<hex> \
+  --wait 3600 --state-dir "<可选：隔离任务库目录>"
+```
+
+- stdout：**一行 JSON**，包含 `ok`、`status`、`size`、`downloaded`、`path`、`trust`、`error_category`、`log_jsonl`。agent 直接解析这一行即可判断结果，不必读进度文本。
+- stderr：进度、以及 `[edm] TASK_ID=<id>`。看到 ID 后可用 `status` 在另一个进程里查询，不必阻塞当前调用。
+- `--hash` 支持 `sha256:...` / `md5:...`；校验通过后 `trust.verdict` 才是 `trusted`，否则即使字节数对上也只是 `probable`。
+- 瞬时故障（TLS 重置、连接断开、超时、5xx）会**自动续传重试 2 次**，结果里的 `auto_resume_attempts` 说明用了几次；不想自动重试就传 `--auto-resume 0`。
+- 大文件建议 `--engine internal`；内部引擎的续传在本机已实测通过 936 MB 文件。
+
+### 查进度 / 续传
+
+```bash
+python "<SKILL_DIR>/scripts/edm_dl.py" status <ID> [--state-dir DIR]
+python "<SKILL_DIR>/scripts/edm_dl.py" resume <ID> --wait 3600
+python "<SKILL_DIR>/scripts/edm_dl.py" list --failed
+```
+
+`status` 返回 `progress_pct`、`speed_bps`、`eta_seconds` 和最近 5 条事件；`trust.verdict=pending` 表示还没结束，不是失败。状态为 `running`/`queued` 时若 `error` 非空，那是上一次失败的历史记录，以 `trust.verdict` 和最终终态为准。被强制结束的进程不需要重新下载——分片保留，`resume` 会从已有字节继续。
+
+## 2. 结果可信度怎么看
+
+`trust` 是给 agent 和用户的决策依据，不要忽略它：
+
+- `trusted`：哈希校验通过，或探测四项全过且任务成功完成。
+- `probable`：字节数与服务器声明一致，但**没有密码学校验**。一般用途可用；关键用途应补 `--hash`。
+- `pending`：任务仍在进行中。
+- `untrusted`：失败、哈希不一致或探测被阻断。此时**不要**把文件当成可用产物交付。
+
+## 3. 失败原因与日志
+
+应用日志固定在：
+
+- 结构化：`%APPDATA%\EDM\logs\edm-agent.jsonl`（每行一条事件，append-only，超过 20 MB 自动轮转）
+- 人可读：`%APPDATA%\EDM\logs\edm-agent.log`
+
+每条事件含 `ts`、`event`、`level`、`task_id`、`url`、`filename`、`size`、`downloaded`、`status`、`error`、`error_category`、`suggestion`、`elapsed_ms`。失败事件为 `ERROR` 级，并带稳定的 `error_category` 码。
+
+```bash
+python "<SKILL_DIR>/scripts/edm_dl.py" logs --task <ID>
+python "<SKILL_DIR>/scripts/edm_dl.py" logs --failed --limit 50
+python "<SKILL_DIR>/scripts/edm_dl.py" report --days 7 --save
+```
+
+`report` 汇总失败分类、失败域名、可信度分布和改进建议，`--save` 会在日志目录写一份 Markdown 报告，方便事后复盘下载器哪里需要改进。
+
+常见 `error_category`：
+
+| 类别 | 含义 | 建议动作 |
+|---|---|---|
+| `integrity_mismatch` | 哈希不一致 | 删除重下，绝不交付该文件 |
+| `tls_error` | TLS/证书错误 | 试代理或内部引擎 |
+| `connection_reset` | 连接被重置 | 进度已保留，直接 `resume`；必要时降线程 |
+| `timeout` | 超时 | `resume`，可调大 `--timeout` |
+| `range_unsupported` | 不支持断点续传 | 中断后需重下，找镜像 |
+| `disk_error` | 磁盘/权限问题 | 清理空间后重试 |
+| `auth_required` | 需要登录/令牌 | 补凭证，别盲目重试 |
+| `not_found` / `server_error` | 资源失效 / 服务端故障 | 前者换源，后者稍后重试 |
+| `aria2_issue` | aria2 不可用 | 用 `--engine internal` |
+| `unknown` | 未分类 | 看 `logs --task` 的原始错误文本 |
+
+## 4. 给 agent 的行为约定
+
+1. 下载类请求一律走这个脚本；只有在 `doctor` 明确不可用时才说明情况并用其他方式。
+2. 大文件先 `probe`，把 `trust` 结论如实告诉用户；`untrusted` 不要硬下。
+3. 有官方哈希就传 `--hash`；没有就在交付时说明"仅字节数一致，未做密码学校验"。
+4. 长任务以 `status` 轮询为主，不要重复发起同一个下载。
+5. 失败时读 `logs --task <ID>`，按 `error_category` 决定是否重试、续传或换源；同一错误连续两次以上时查 `report`，并把结论反馈给用户。
+6. 不要删除或修改 `%APPDATA%\EDM\logs` 下的日志；它们是改进下载器的依据。
+
+## 5. 依赖与边界
+
+- 下载器代码：`E:\EasyDownloadManager`（可用 `EDM_HOME` 覆盖）。
+- 任务与分片默认在 `%APPDATA%\EDM\cli`；`--state-dir` 可为不同 agent/项目隔离任务库。
+- 脚本会自动切换到已验证可用的 Python（默认 `C:\Python314\python.exe`），因此 `python` 指向哪个版本通常都能运行。
+- 本技能只做下载，不做解压、转换、安装；这些后续步骤由调用方完成。

@@ -14,12 +14,12 @@ from typing import Optional, Callable, Dict, List, Tuple, BinaryIO, Any
 from pathlib import Path
 
 from . import httpclient
-from .httpclient import DownloadError, open_http, probe_url, guess_filename_from_url
+from .httpclient import DownloadError, open_http, probe_download, guess_filename_from_url
 from .fsutil import sanitize_filename
 
 CHUNK = 64 * 1024
 # 分段 worker 对非永久错误的最大重试次数，超过即判定任务失败，避免无限重试卡死
-MAX_SEGMENT_RETRIES = 5
+MAX_SEGMENT_RETRIES = 8
 # 每主机并发连接上限，避免对同一服务器开过多连接
 MAX_CONNECTIONS_PER_HOST = int(os.environ.get("EDM_MAX_CONN_PER_HOST", "6") or 6)
 _HOST_SEMAPHORES: Dict[str, threading.BoundedSemaphore] = {}
@@ -122,6 +122,7 @@ class DownloadHandle:
         self.result_path: Optional[Path] = None
         self._lock = threading.Lock()
         self._samples: List[Tuple[float, int]] = []
+        self._last_progress_emit = 0.0
 
     def request_pause(self):
         self.stop.set()
@@ -131,6 +132,7 @@ class DownloadHandle:
         self.finished.clear()
 
     def _bump(self, nbytes: int):
+        emit = False
         with self._lock:
             self.downloaded += nbytes
             now = time.time()
@@ -142,6 +144,13 @@ class DownloadHandle:
                 self.speed = (self._samples[-1][1] - self._samples[0][1]) / dt if dt > 0 else 0.0
             if self.speed > 0 and self.total > 0:
                 self.eta = (self.total - self.downloaded) / self.speed
+            # 通知引擎刷新任务进度：GUI 与跨进程 status 都依赖这次回调。
+            # 节流到 0.2s，避免每个数据块都触发事件/数据库写入。
+            if self.progress_cb and now - self._last_progress_emit >= 0.2:
+                self._last_progress_emit = now
+                emit = True
+        if emit:
+            self.progress_cb()
 
     def make_headers(self) -> Dict[str, str]:
         t = self.task
@@ -278,12 +287,10 @@ def download_file(task: dict, handle: DownloadHandle, part_dir: Path,
         return _download_sftp(task, handle, part_dir)
 
     # ---- 探测 ----
-    try:
-        resp_headers, code, final_url = probe_url(url, headers=headers, timeout=timeout,
-                                                  method="HEAD", **proxy_args)
-    except DownloadError:
-        resp_headers, code, final_url = probe_url(url, headers=headers, timeout=timeout,
-                                                  method="GET", **proxy_args)
+    # HEAD 信息不足时（部分 CDN 只返回 200 且没有 Content-Length/Accept-Ranges），
+    # probe_download 会用 1 字节 Range 请求补探真实大小与续传能力。
+    resp_headers, code, final_url = probe_download(url, headers=headers, timeout=timeout,
+                                                   **proxy_args)
     handle.status_code = code
     handle.final_url = final_url
     handle.headers = resp_headers
@@ -338,28 +345,14 @@ def download_file(task: dict, handle: DownloadHandle, part_dir: Path,
 
         if single_stream or not (total > 0 and support_range and threads > 1):
             have = writer.existing(0) if not to_vault else 0
+            handle.segments = [{"index": 0, "start": 0, "end": total, "have": have,
+                                "status": "下载中", "speed": 0.0}]
             if total > 0 and have >= total:
-                handle.segments = [{"index": 0, "start": 0, "end": total, "have": total, "status": "完成", "speed": 0.0}]
-            elif have > 0 and support_range and total > have:
-                # 单流续传：只取剩余区间，避免旧前缀被重复追加
-                handle.segments = [{"index": 0, "start": 0, "end": total, "have": have, "status": "下载中", "speed": 0.0}]
-                try:
-                    _download_stream(task, handle, headers, (have, total), limiter, writer=writer, index=0)
-                except RangeNotSupported:
-                    writer.cleanup()
-                    handle.downloaded = 0
-                    handle.segments = [{"index": 0, "start": 0, "end": total, "have": 0, "status": "下载中", "speed": 0.0}]
-                    _download_stream(task, handle, headers, None, limiter, writer=writer)
+                handle.segments[0]["status"] = "完成"
             else:
-                if have > 0:
-                    writer.cleanup()
-                    handle.downloaded = 0
-                handle.segments = [{"index": 0, "start": 0, "end": total, "have": 0, "status": "下载中", "speed": 0.0}]
-                try:
-                    _download_stream(task, handle, headers, None, limiter, writer=writer)
-                except RangeNotSupported:
-                    pass
-            handle.segments[0]["status"] = "完成"
+                _download_single(task, handle, headers, total, limiter, writer, support_range)
+                handle.segments[0]["have"] = writer.existing(0)
+                handle.segments[0]["status"] = "完成"
         else:
             # 分段下载
             ranges = _split_ranges(total, threads)
@@ -529,6 +522,47 @@ def _download_stream(task, handle, headers, byte_range: Optional[Tuple[int, int]
     finally:
         if resp: resp.close()
         sem.release()
+
+def _download_single(task, handle, headers, total, limiter, writer,
+                     support_range: bool) -> None:
+    """单流下载：对网络抖动做有上限的重试，并在每次重试时从已有分片续传。"""
+    retries = 0
+    while not handle.stop.is_set():
+        have = writer.existing(0)
+        if total > 0 and have >= total:
+            return
+        try:
+            if have > 0 and support_range and total > have:
+                _download_stream(task, handle, headers, (have, total), limiter, writer=writer, index=0)
+            else:
+                if have > 0:
+                    writer.cleanup()
+                    handle.downloaded = 0
+                _download_stream(task, handle, headers, None, limiter, writer=writer)
+            return
+        except PauseSignal:
+            raise
+        except RangeNotSupported:
+            writer.cleanup()
+            handle.downloaded = 0
+            if have > 0:
+                continue
+            return
+        except DownloadError as exc:
+            if exc.permanent or exc.status_code in (401, 403, 404, 410) or handle.stop.is_set():
+                raise
+            retries += 1
+            if retries >= MAX_SEGMENT_RETRIES:
+                raise DownloadError(f"单流下载重试 {retries} 次仍失败: {exc}") from exc
+            time.sleep(min(2.0, 0.5 * retries))
+        except Exception as exc:
+            if handle.stop.is_set():
+                raise PauseSignal() from exc
+            retries += 1
+            if retries >= MAX_SEGMENT_RETRIES:
+                raise DownloadError(f"单流下载重试 {retries} 次仍失败: {exc}") from exc
+            time.sleep(1.0)
+
 
 def _download_ftp(task, handle, part_dir) -> Path:
     import ftplib
