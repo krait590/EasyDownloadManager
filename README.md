@@ -7,6 +7,7 @@
 ![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D6?logo=windows)
 ![Python](https://img.shields.io/badge/Python-3.13-blue?logo=python)
 ![Version](https://img.shields.io/badge/version-2.4.0-orange)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
 ---
 
@@ -139,4 +140,8 @@ CI 在 Windows 上运行后端测试、在 Ubuntu 上构建前端，见 `.github
 - 无 Authenticode 证书，首次运行可能出现 SmartScreen 提示；更新清单有独立密码学校验；
 - 发布用 Ed25519 私钥不得进入仓库，默认空公钥会拒绝在线更新。
 
-第三方组件（aria2、yt-dlp、FFmpeg）的来源、版本、哈希与许可证见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+## 许可证
+
+主程序采用 **Apache License 2.0**（[LICENSE](LICENSE)）：宽松、可商用、带明确专利授权。选择理由与第三方组件的兼容边界见 [`LICENSE-NOTICE.md`](LICENSE-NOTICE.md)。
+
+第三方组件（aria2、yt-dlp、FFmpeg）的来源、版本、哈希与许可证见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。其中 aria2 为 GPL-2.0-or-later，但作为**独立进程**通过 localhost JSON-RPC 调用，不链接进主程序，因此不传染主程序许可证；分发时请随包保留其 GPL 文本与源码获取途径。
