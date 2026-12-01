@@ -13,6 +13,7 @@ from edm.config import Config
 from edm.database import Database
 from edm.updater import (UpdateError, UpdateManager, bundled_public_key,
                          canonical_manifest, verify_manifest)
+from tests.path_helpers import short_path_alias_or_skip
 
 
 def _keypair():
@@ -99,6 +100,26 @@ def test_offline_package_import_and_hash_rejection():
         archive.writestr("EDM_Setup.exe", b"X" * len(payload))
     with pytest.raises(UpdateError, match="SHA256"):
         UpdateManager(config, "2.4.0", root=tmp / "updates2").import_offline(bad)
+
+
+def test_offline_package_import_accepts_short_path_root():
+    private, public = _keypair()
+    payload = b"MZ short path installer"
+    manifest = _sign(_manifest(payload), private)
+    tmp = Path(tempfile.mkdtemp())
+    config = Config(Database(tmp / "short.db"))
+    config.set("update_public_key", public)
+    package = tmp / "offline.zip"
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr("manifest.json", json.dumps(manifest))
+        archive.writestr("EDM_Setup.exe", payload)
+    root = short_path_alias_or_skip(tmp) / "updates"
+    manager = UpdateManager(config, "2.4.0", root=root)
+
+    result = manager.import_offline(package)
+
+    assert result.read_bytes() == payload
+    assert manager.status()["installer_ready"] is True
 
 
 def test_offline_package_rejects_path_traversal():

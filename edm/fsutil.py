@@ -1,5 +1,6 @@
 """文件系统安全工具：文件名/相对路径净化，防止目录穿越与 Windows 非法名。"""
 import re
+from pathlib import Path
 from typing import Iterable, List
 
 _ILLEGAL = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -33,3 +34,12 @@ def sanitize_relpath(parts: Iterable[str], fallback: str = "download") -> str:
             if seg and seg not in (".", ".."):
                 cleaned.append(seg)
     return "/".join(cleaned) or fallback
+
+
+def is_path_within(path: Path, root: Path) -> bool:
+    """解析两端后再判断包含关系，避免 Windows 8.3 短路径与长路径误判。"""
+    try:
+        Path(path).resolve().relative_to(Path(root).resolve())
+    except (OSError, RuntimeError, ValueError):
+        return False
+    return True

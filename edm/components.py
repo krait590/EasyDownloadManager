@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 from typing import Callable, Dict, Optional
 from urllib.parse import urljoin
 
+from .fsutil import is_path_within
 from .httpclient import open_http
 
 COMPONENTS: Dict[str, dict] = {
@@ -314,7 +315,7 @@ class ComponentManager:
             if not manifest or package.get("version") != manifest["version"]:
                 raise ComponentError("Offline package version is not supported")
             payload = staging / str(package.get("file") or "")
-            if not payload.is_file() or staging not in payload.resolve().parents:
+            if not payload.is_file() or not is_path_within(payload, staging):
                 raise ComponentError("Offline package payload is missing")
             if _sha256_file(payload).lower() != manifest["sha256"].lower():
                 raise ComponentError("Offline package SHA256 mismatch")

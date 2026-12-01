@@ -12,6 +12,7 @@ import edm.components as components
 from edm.components import ComponentError, ComponentManager
 from edm.config import Config
 from edm.database import Database
+from tests.path_helpers import short_path_alias_or_skip
 
 
 def _manager(tmp):
@@ -45,6 +46,28 @@ def test_offline_file_component_and_hash_rejection(monkeypatch):
         archive.writestr("payload.exe", b"X" * len(payload))
     with pytest.raises(ComponentError, match="SHA256"):
         _manager(tmp / "second").import_package(bad)
+
+
+def test_offline_component_import_accepts_short_path_root(monkeypatch):
+    payload = b"MZ short path payload"
+    manifest = {
+        "version": "test-short", "url": "https://github.com/example/yt-dlp.exe",
+        "sha256": hashlib.sha256(payload).hexdigest(), "size": len(payload),
+        "license": "Unlicense", "source": "test", "kind": "file",
+    }
+    monkeypatch.setitem(components.COMPONENTS, "yt-dlp", manifest)
+    tmp = Path(tempfile.mkdtemp())
+    manager = _manager(short_path_alias_or_skip(tmp))
+    package = tmp / "component.zip"
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr("component.json", json.dumps({
+            "name": "yt-dlp", "version": "test-short", "file": "payload.exe"}))
+        archive.writestr("payload.exe", payload)
+
+    result = manager.import_package(package)
+
+    assert result["installed"] is True
+    assert Path(result["path"]).read_bytes() == payload
 
 
 def test_offline_ffmpeg_archive_installs_atomically(monkeypatch):

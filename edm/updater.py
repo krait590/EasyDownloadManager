@@ -17,6 +17,7 @@ from urllib.parse import urljoin, urlsplit
 
 from .components import ComponentError, safe_extract_zip
 from .config import APP_VERSION, data_dir
+from .fsutil import is_path_within
 from .httpclient import DownloadError, open_http
 
 MANIFEST_LIMIT = 1024 * 1024
@@ -312,7 +313,7 @@ class UpdateManager:
                 str(self.config.get("update_channel", "stable") or "stable"))
             installer = verified["installer"]
             payload = staging / Path(installer["filename"]).name
-            if not payload.is_file() or staging not in payload.resolve().parents:
+            if not payload.is_file() or not is_path_within(payload, staging):
                 raise UpdateError("Offline installer is missing")
             verify_download(payload, installer)
             target_dir = self.root / str(verified["version"])
