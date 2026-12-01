@@ -6,6 +6,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import functools
 from pathlib import Path
@@ -16,6 +17,7 @@ import webview
 
 from ..models import DownloadTask, ActionChain
 from ..config import DEFAULT_CONFIG
+from ..fsutil import sanitize_filename
 from .. import actionchain
 from ..torrent import MAX_TORRENT_BYTES
 from ..updater import UpdateError, UpdateManager
@@ -459,6 +461,13 @@ class BridgeAPI:
         return {"ok": True, "id": tid}
 
     @_safe
+    def redownload_task(self, task_id: str, save_path: str = "",
+                        overwrite: bool = True) -> dict:
+        tid = self.engine.redownload_existing(
+            task_id, save_path=save_path or None, overwrite=bool(overwrite))
+        return {"ok": True, "id": tid}
+
+    @_safe
     def open_file(self, task_id: str) -> dict:
         p = self._path_of(task_id)
         if not p or not p.exists():
@@ -474,6 +483,107 @@ class BridgeAPI:
         target = p if p.exists() else p.parent
         subprocess.Popen(["explorer", "/select,", str(target)])
         return {"ok": True, "path": str(target)}
+
+    @_safe
+    def share_task(self, task_id: str) -> dict:
+        p = self._path_of(task_id)
+        if not p or not p.exists():
+            return {"ok": False, "error": "文件不存在"}
+        try:
+            os.startfile(str(p), "share")
+            return {"ok": True, "path": str(p)}
+        except OSError:
+            # 部分 Windows 版本没有 Share shell verb，退回复制文件路径仍可粘贴分享。
+            import pyperclip
+            pyperclip.copy(str(p))
+            return {"ok": True, "path": str(p), "copied": True}
+
+    @_safe
+    def move_task(self, task_id: str, target_dir: str = "") -> dict:
+        t = self.engine.get_task(task_id)
+        if not t:
+            return {"ok": False, "error": "任务不存在"}
+        source = self._path_of(task_id)
+        if not source or not source.exists() or not source.is_file():
+            return {"ok": False, "error": "文件不存在"}
+
+        target_value = (target_dir or "").strip()
+        if not target_value:
+            win = self._window()
+            if win is None:
+                return {"ok": False, "error": "窗口不可用"}
+            picked = win.create_file_dialog(webview.FOLDER_DIALOG, allow_multiple=False)
+            if not picked:
+                return {"ok": True, "cancelled": True}
+            target_value = str(picked[0])
+        destination_dir = Path(target_value)
+        if not destination_dir.is_dir():
+            return {"ok": False, "error": "目标目录不存在"}
+        if destination_dir.resolve() == source.parent.resolve():
+            return {"ok": True, "cancelled": True}
+        destination = destination_dir / source.name
+        if destination.exists():
+            return {"ok": False, "error": "目标目录已存在同名文件"}
+
+        shutil.move(str(source), str(destination))
+        t["save_path"] = str(destination_dir)
+        t["result_path"] = str(destination)
+        self.engine.update_task(task_id)
+        self.engine.events.emit("task_updated", task_id)
+        return {"ok": True, "path": str(destination)}
+
+    @_safe
+    def rename_task(self, task_id: str, new_name: str) -> dict:
+        t = self.engine.get_task(task_id)
+        if not t:
+            return {"ok": False, "error": "任务不存在"}
+        requested = (new_name or "").strip()
+        if not requested:
+            return {"ok": False, "error": "文件名不能为空"}
+        cleaned = sanitize_filename(requested)
+        if cleaned != requested:
+            return {"ok": False, "error": "文件名包含不允许的字符"}
+        source = self._path_of(task_id)
+        if not source or not source.exists() or not source.is_file():
+            return {"ok": False, "error": "文件不存在"}
+        if source.name == cleaned:
+            return {"ok": True, "path": str(source)}
+        destination = source.with_name(cleaned)
+        if destination.exists():
+            return {"ok": False, "error": "同名文件已存在"}
+        source.rename(destination)
+        t["filename"] = cleaned
+        t["result_path"] = str(destination)
+        self.engine.update_task(task_id)
+        self.engine.events.emit("task_updated", task_id)
+        return {"ok": True, "path": str(destination)}
+
+    @_safe
+    def task_properties(self, task_id: str) -> dict:
+        t = self.engine.get_task(task_id)
+        if not t:
+            return {"ok": False, "error": "任务不存在"}
+        p = self._path_of(task_id)
+        exists = bool(p and p.exists())
+        stat = p.stat() if exists else None
+        return {
+            "ok": True,
+            "id": task_id,
+            "path": str(p) if p else "",
+            "filename": t.get("filename") or "",
+            "url": t.get("url") or "",
+            "save_path": t.get("save_path") or "",
+            "status": t.get("status") or "",
+            "engine": t.get("engine") or "auto",
+            "downloaded": int(t.get("downloaded") or 0),
+            "total_size": int(t.get("total_size") or 0),
+            "exists": exists,
+            "size": int(stat.st_size) if stat else 0,
+            "modified_at": float(stat.st_mtime) if stat else 0.0,
+            "created_at": t.get("created_at") or 0.0,
+            "started_at": t.get("started_at") or 0.0,
+            "finished_at": t.get("finished_at") or 0.0,
+        }
 
     @_safe
     def open_path(self, path: str) -> dict:

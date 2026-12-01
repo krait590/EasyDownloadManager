@@ -2,7 +2,7 @@ import os, json, shutil, platform
 from pathlib import Path
 
 APP_NAME = "EasyDownloadManager"
-APP_VERSION = "2.4.0"
+APP_VERSION = "2.4.1"
 NATIVE_HOST_NAME = "com.easydownloadmanager.host"
 EXTENSION_ID = "glkfnenjhhebbojbmlilgdelmmndlohn"
 CHROME_EXTENSION_ORIGIN = f"chrome-extension://{EXTENSION_ID}/"

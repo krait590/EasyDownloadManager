@@ -153,7 +153,7 @@ def test_send_files_sanitizes_and_offers(env, tmp_path, monkeypatch):
 def test_pair_flow(env):
     mgr, cfg, engine, events = env
     req = {"deviceId": "phone-2", "name": "新手机", "os": "android", "pin": "654321"}
-    mgr.handle_pair_request(req, host="192.168.1.5", port=42990)
+    mgr.handle_pair_request(req, host="192.0.2.5", port=42990)
     # 未允许前 on_pair 返回 None（HTTP 层转 403）——manager 用事件等待用户
     pending = mgr.pending_pairs()
     assert len(pending) == 1 and pending[0]["pin"] == "654321"

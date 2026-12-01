@@ -11,7 +11,7 @@
 ## Remote Pushes
 
 - Never push unless the user explicitly asks to push to a remote branch. Do not push automatically after a commit, verification, or recap.
-- Before every push, ask which remote branch to target. The default branch is `desktop-max`, created from `main`.
-- By default, push only the latest local version as a single snapshot; do not push earlier local commits or local history.
-- Do not rewrite local `main` or replace the remote branch unless the user explicitly requests it.
-- Push only after the target branch has been explicitly confirmed by the user.
+- Push to `main` by default. Only push another branch when the user explicitly names it.
+- If the target branch is ambiguous, ask before pushing.
+- Push `main` as a normal fast-forward history. Do not rewrite or force-push it.
+- When the user explicitly requests snapshot-style publishing to a separate branch, push only the latest tree as a single snapshot to that branch; never apply that workflow to `main`.

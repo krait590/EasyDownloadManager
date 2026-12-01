@@ -130,7 +130,7 @@
         <div class="update-grid">
           <div class="update-summary">
             <span>当前版本</span>
-            <strong>{{ updateStatus?.current_version || status?.version || '2.4.0' }}</strong>
+            <strong>{{ updateStatus?.current_version || status?.version || '2.4.1' }}</strong>
             <p v-if="!updateStatus?.public_key_configured" class="warning-box"><KeyRound :size="14" /> 在线更新已锁定：发布构建需注入 Ed25519 公钥。仍可从离线签名包更新。</p>
             <p v-else-if="updateInfo" class="update-found">发现 {{ updateInfo.version }}，安装包 {{ formatBytes(updateInfo.installer?.size) }}。</p>
             <p v-else>只允许升级，不允许降级；安装包必须同时通过签名、大小与 SHA256 校验。</p>

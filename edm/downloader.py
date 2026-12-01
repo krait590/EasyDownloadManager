@@ -211,8 +211,19 @@ def _filename_from_content_disposition(cd: str, fallback: str) -> str:
         if name: return name
     return fallback
 
-def _merge_parts(parts: List[Path], dest: Path):
-    """按顺序合并分片，先写临时文件再原子替换，避免磁盘满留下半截成品。"""
+def _unique_path(path: Path) -> Path:
+    """为被占用的目标文件找一个不冲突的兄弟路径。"""
+    suffix = path.suffix
+    stem = path.name[:-len(suffix)] if suffix else path.name
+    for index in range(1, 10000):
+        candidate = path.with_name(f"{stem} ({index}){suffix}")
+        if not candidate.exists():
+            return candidate
+    raise OSError(f"无法为目标文件生成可用名称: {path}")
+
+
+def _merge_parts(parts: List[Path], dest: Path) -> Path:
+    """按顺序合并分片并原子替换；目标被占用时另存为新文件名。"""
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.name + ".edmmerging")
     try:
@@ -220,7 +231,13 @@ def _merge_parts(parts: List[Path], dest: Path):
             for p in parts:
                 with open(p, "rb") as f:
                     shutil.copyfileobj(f, out, 1024 * 1024)
-        os.replace(tmp, dest)
+        try:
+            os.replace(tmp, dest)
+            return dest
+        except PermissionError:
+            alternate = _unique_path(dest)
+            os.replace(tmp, alternate)
+            return alternate
     finally:
         if tmp.exists():
             try:
@@ -324,7 +341,12 @@ def download_file(task: dict, handle: DownloadHandle, part_dir: Path,
         save = task.get("save_path") or "."
         final_path = Path(save) / filename
         if task.get("extra", {}).get("overwrite") and final_path.exists():
-            final_path.unlink()
+            # 旧文件可能正被播放器、杀毒软件或另一个下载任务短暂占用。
+            # 删除失败不应阻止下载，收尾替换时会再尝试并在必要时另存。
+            try:
+                final_path.unlink()
+            except PermissionError:
+                pass
         need = max(0, total - handle.downloaded)
         free = _free_bytes(final_path.parent)
         if total > 0 and free >= 0 and free < need + 65536:
@@ -375,7 +397,10 @@ def download_file(task: dict, handle: DownloadHandle, part_dir: Path,
     part_paths = sorted(part_dir.glob("part.*"), key=lambda p: int(p.name.split(".")[1]))
     if part_paths:
         final_path.parent.mkdir(parents=True, exist_ok=True)
-        _merge_parts(part_paths, final_path)
+        requested_path = final_path
+        final_path = _merge_parts(part_paths, requested_path)
+        if final_path != requested_path:
+            task.setdefault("extra", {})["renamed_on_collision"] = final_path.name
     writer.cleanup()
     handle.result_path = final_path
     return final_path

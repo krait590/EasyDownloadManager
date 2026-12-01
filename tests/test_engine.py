@@ -214,6 +214,73 @@ def test_engine_falls_back_to_internal_when_aria2_fails(monkeypatch):
         engine.shutdown()
 
 
+def test_engine_fallback_uses_unique_file_when_existing_target_is_locked(monkeypatch, tmp_path):
+    from edm.config import Config
+    from edm.database import Database
+    from edm.engine import DownloadManager
+    from edm.models import DownloadTask
+
+    db = Database(tmp_path / "locked.db")
+    cfg = Config(db)
+    cfg.set("retry_max_attempts", 0)
+    engine = DownloadManager(db, cfg)
+    engine.data_dir = tmp_path / "appdata"
+    monkeypatch.setattr(engine, "_can_use_aria2", lambda task: True)
+
+    def fail_aria2(*args, **kwargs):
+        raise RuntimeError("aria2 test failure")
+
+    monkeypatch.setattr(engine, "_run_aria2", fail_aria2)
+    target = tmp_path / "dl" / "fallback.bin"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"existing")
+
+    engine.start()
+    try:
+        with open(target, "rb"):
+            tid = engine.add_task(DownloadTask(
+                url=BASE + "/locked-fallback.bin",
+                filename="fallback.bin",
+                save_path=str(target.parent),
+                threads=2,
+            ))
+            assert _wait(engine, tid) == "completed"
+            item = engine.get_task(tid)
+            result = Path(item["result_path"])
+            assert result == target.with_name("fallback (1).bin")
+            assert result.read_bytes() == DATA
+            assert target.read_bytes() == b"existing"
+            assert item["extra"]["renamed_on_collision"] == "fallback (1).bin"
+    finally:
+        engine.shutdown()
+
+
+def test_permanent_failure_emits_visible_notification():
+    from edm.config import Config
+    from edm.database import Database
+    from edm.engine import DownloadManager
+    from edm.models import DownloadTask
+    from edm.httpclient import DownloadError
+
+    tmp = Path(tempfile.mkdtemp())
+    db = Database(tmp / "notify.db")
+    cfg = Config(db)
+    engine = DownloadManager(db, cfg)
+    engine.data_dir = tmp / "appdata"
+    notices = []
+    engine.events.on("notification", lambda title, message="": notices.append((title, message)))
+    tid = engine.add_task(DownloadTask(
+        url="http://x/permanent.bin",
+        filename="permanent.bin",
+        save_path=str(tmp),
+    ))
+
+    engine._on_failure(tid, DownloadError("locked target", permanent=True))
+
+    assert engine.tasks[tid]["status"] == "failed"
+    assert any(title == "下载失败" and "permanent.bin" in message for title, message in notices)
+
+
 def test_queue_priority_and_schedule_start(monkeypatch):
     from edm.config import Config
     from edm.database import Database

@@ -2,6 +2,7 @@
   <div
     class="card task-card"
     style="padding: 14px 16px"
+    @contextmenu="openContextMenu"
   >
     <div class="flex items-center gap-3">
       <!-- 左侧：选择框 + 信息列 -->
@@ -78,19 +79,13 @@
           <button class="icon-btn" title="打开文件" @click="doAction('open_file', task.id)"><ExternalLink :size="15" /></button>
           <button class="icon-btn" title="打开目录" @click="doAction('open_folder', task.id)"><FolderOpen :size="15" /></button>
         </template>
-        <div v-if="!compact" class="relative">
-          <button class="icon-btn" title="更多" @click.stop="menuOpen = !menuOpen"><MoreHorizontal :size="15" /></button>
-          <div
-            v-if="menuOpen"
-            class="card absolute right-0 mt-1 py-1 z-20"
-            style="width: 130px"
-            @click.stop
-          >
-            <div class="menu-item" style="font-size: 13px" @click="copyLink">复制链接</div>
-            <div class="menu-item" style="font-size: 13px" @click="menuAct('open_folder', task.id)">打开所在目录</div>
-            <div class="menu-item" style="font-size: 13px" @click="onDeleteFromMenu">删除任务</div>
-          </div>
-        </div>
+        <button
+          v-if="!compact"
+          class="icon-btn"
+          title="更多操作"
+          aria-haspopup="menu"
+          @click.stop="openMoreMenu"
+        ><MoreHorizontal :size="15" /></button>
         <button class="icon-btn danger" title="删除" @click="confirmOpen = true"><Trash2 :size="15" /></button>
       </div>
     </div>
@@ -107,11 +102,12 @@
 </template>
 
 <script setup>
-import { computed, ref, onMounted, onUnmounted } from 'vue'
+import { computed, ref } from 'vue'
 import { Pause, Play, ExternalLink, FolderOpen, Trash2, MoreHorizontal } from 'lucide-vue-next'
 import { fmtSize, fmtSpeed, fmtEta, statusMeta } from '../utils/format'
 import { typeIconFor } from '../utils/fileIcons'
 import { call } from '../api/bridge'
+import { useTaskMenuStore } from '../stores/taskMenu'
 import ConfirmDialog from './ConfirmDialog.vue'
 
 const props = defineProps({
@@ -122,10 +118,10 @@ const props = defineProps({
   compact: { type: Boolean, default: false }
 })
 const emit = defineEmits(['update:selected'])
+const taskMenu = useTaskMenuStore()
 
 const meta = computed(() => statusMeta(props.task.status))
 const confirmOpen = ref(false)
-const menuOpen = ref(false)
 const errorOpen = ref(false)
 
 // 百分比（total_size>0 显示百分比，否则显示已下载大小）
@@ -141,12 +137,17 @@ const percentText = computed(() => {
 // 按扩展名映射图标（复用 utils/fileIcons）
 const typeIcon = computed(() => typeIconFor(props.task.filename || props.task.url || ''))
 
-// 点击卡片外部关闭「更多」菜单
-function onDocClick() {
-  menuOpen.value = false
+function openMoreMenu(event) {
+  if (props.compact) return
+  taskMenu.showFromElement(props.task, event.currentTarget)
 }
-onMounted(() => document.addEventListener('click', onDocClick))
-onUnmounted(() => document.removeEventListener('click', onDocClick))
+
+function openContextMenu(event) {
+  if (props.compact) return
+  event.preventDefault()
+  event.stopPropagation()
+  taskMenu.show(props.task, event.clientX, event.clientY)
+}
 
 // 桥接调用失败时 toast 提示（复用 notification 通道）
 async function doAction(method, ...args) {
@@ -156,26 +157,6 @@ async function doAction(method, ...args) {
   } else {
     window.EDM.emit('task_updated', { id: props.task.id })
   }
-}
-
-function menuAct(method, ...args) {
-  menuOpen.value = false
-  doAction(method, ...args)
-}
-
-async function copyLink() {
-  menuOpen.value = false
-  try {
-    await navigator.clipboard.writeText(props.task.url || '')
-    window.EDM.emit('notification', { title: '已复制', message: '链接已复制到剪贴板' })
-  } catch (e) {
-    window.EDM.emit('notification', { title: '复制失败', message: String(e && e.message || e) })
-  }
-}
-
-function onDeleteFromMenu() {
-  menuOpen.value = false
-  confirmOpen.value = true
 }
 
 async function doDelete() {
@@ -232,13 +213,6 @@ async function doDelete() {
 }
 .task-card:hover .actions {
   opacity: 1;
-}
-.menu-item {
-  padding: 6px 12px;
-  cursor: pointer;
-}
-.menu-item:hover {
-  background: var(--hover);
 }
 .link-btn {
   margin-left: 8px;

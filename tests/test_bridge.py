@@ -180,6 +180,85 @@ def test_retry_failed_requeues():
     assert tid in api.engine._queue
 
 
+def test_redownload_task_resets_failed_task_state():
+    api = _make_api()
+    tid = api.add_task({"url": "http://x/retry.bin", "filename": "retry.bin",
+                        "save_path": str(Path(tempfile.mkdtemp()))})["id"]
+    api.engine._queue.remove(tid)
+    task = api.engine.tasks[tid]
+    task.update({
+        "status": "failed",
+        "downloaded": 7,
+        "total_size": 11,
+        "error": "old failure",
+        "result_path": "old.bin",
+        "extra": {"retry_count": 2, "retry_at": 123},
+    })
+
+    res = api.redownload_task(tid)
+
+    assert res["ok"] is True
+    assert task["status"] == "queued"
+    assert task["downloaded"] == 0
+    assert task["total_size"] == 0
+    assert task["error"] == ""
+    assert task["result_path"] == ""
+    assert task["extra"]["overwrite"] is True
+    assert task["extra"].get("retry_count") is None
+    assert task["extra"].get("retry_at") is None
+    assert tid in api.engine._queue
+
+
+def test_rename_and_move_task_update_result_path(tmp_path):
+    api = _make_api()
+    save_dir = tmp_path / "downloads"
+    save_dir.mkdir()
+    source = save_dir / "before.txt"
+    source.write_text("payload", encoding="utf-8")
+    tid = api.add_task({"url": "http://x/file.txt", "filename": "before.txt",
+                        "save_path": str(save_dir)})["id"]
+    task = api.engine.tasks[tid]
+    task.update({"status": "completed", "result_path": str(source)})
+
+    renamed = api.rename_task(tid, "after.txt")
+    assert renamed["ok"] is True
+    renamed_path = save_dir / "after.txt"
+    assert renamed_path.read_text(encoding="utf-8") == "payload"
+    assert not source.exists()
+    assert task["filename"] == "after.txt"
+    assert task["result_path"] == str(renamed_path)
+
+    target_dir = tmp_path / "moved"
+    target_dir.mkdir()
+    moved = api.move_task(tid, str(target_dir))
+    assert moved["ok"] is True
+    moved_path = target_dir / "after.txt"
+    assert moved_path.read_text(encoding="utf-8") == "payload"
+    assert not renamed_path.exists()
+    assert task["save_path"] == str(target_dir)
+    assert task["result_path"] == str(moved_path)
+
+
+def test_task_properties_reports_real_file_metadata(tmp_path):
+    api = _make_api()
+    path = tmp_path / "props.bin"
+    path.write_bytes(b"12345")
+    tid = api.add_task({"url": "http://x/props.bin", "filename": "props.bin",
+                        "save_path": str(tmp_path)})["id"]
+    task = api.engine.tasks[tid]
+    task.update({"status": "completed", "result_path": str(path),
+                 "total_size": 5, "downloaded": 5})
+
+    res = api.task_properties(tid)
+
+    assert res["ok"] is True
+    assert res["path"] == str(path)
+    assert res["filename"] == "props.bin"
+    assert res["size"] == 5
+    assert res["status"] == "completed"
+    assert res["url"] == "http://x/props.bin"
+
+
 # ---------- 批次 C：其它页面（回收站 / 设置 / 扩展目录） ----------
 
 def test_trash_file_exists():

@@ -144,6 +144,10 @@ _CATEGORIES: dict[str, dict[str, str]] = {
         "title": "磁盘空间或写入错误",
         "suggestion": "检查目标盘剩余空间与权限，清理后再 resume。",
     },
+    "file_locked": {
+        "title": "目标文件被占用",
+        "suggestion": "关闭正在使用该文件的程序；新版下载器会自动另存为「文件名 (1).扩展名」，以结果里的 path 为准。",
+    },
     "auth_required": {
         "title": "需要鉴权",
         "suggestion": "该资源需要登录态/令牌/Cookie；不要反复重试，先补齐凭证。",
@@ -187,6 +191,11 @@ def categorize_error(error: str = "", status_code: int = 0) -> dict:
         code = "timeout"
     elif "range" in text or "416" in text:
         code = "range_unsupported"
+    elif any(marker in text for marker in (
+            "winerror 32", "being used by another process",
+            "cannot access the file", "文件正被占用")) \
+            or "另一个程序" in (error or "") and "使用此文件" in (error or ""):
+        code = "file_locked"
     elif "disk" in text or "space" in text or "磁盘" in (error or ""):
         code = "disk_error"
     elif status_code in (401, 403) or "401" in text or "403" in text or "拒绝访问" in (error or ""):
@@ -300,6 +309,12 @@ def _row(state: Path, task_id: str) -> dict:
 
 def _task_summary(t: dict) -> dict:
     error = str(t.get("error") or "")
+    extra = t.get("extra") or {}
+    if isinstance(extra, str):
+        try:
+            extra = json.loads(extra)
+        except (TypeError, ValueError):
+            extra = {}
     return {
         "id": t.get("id", ""), "status": t.get("status", ""),
         "url": t.get("url", ""), "filename": t.get("filename", ""),
@@ -308,6 +323,8 @@ def _task_summary(t: dict) -> dict:
         "downloaded": int(t.get("downloaded") or 0),
         "engine": t.get("engine", ""), "error": error,
         "error_category": categorize_error(error)["code"] if error else "",
+        "renamed_on_collision": bool(extra.get("renamed_on_collision"))
+        if isinstance(extra, dict) else False,
         "speed_bps": int(float(t.get("speed") or 0)),
         "eta_seconds": int(float(t.get("eta") or 0)),
     }

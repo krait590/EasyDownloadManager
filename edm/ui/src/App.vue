@@ -84,6 +84,7 @@
 
     <!-- 全局通知 -->
     <BrowserCaptureDialog />
+    <TaskContextMenu />
     <Toasts />
 
     <!-- 拖拽遮罩（仅拖拽期间显示，不拦截点击） -->
@@ -112,6 +113,7 @@ import { call } from './api/bridge'
 import StatusBar from './components/StatusBar.vue'
 import Toasts from './components/Toasts.vue'
 import BrowserCaptureDialog from './components/BrowserCaptureDialog.vue'
+import TaskContextMenu from './components/TaskContextMenu.vue'
 import { useAppStore } from './stores/app'
 import { useTasksStore } from './stores/tasks'
 

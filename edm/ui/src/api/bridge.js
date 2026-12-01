@@ -93,7 +93,7 @@ function mockCall(method, args) {
       return { ok: true, status: {
         extension_id: 'glkfnenjhhebbojbmlilgdelmmndlohn', pipe_running: true,
         host_chrome: true, host_edge: true, extension_dir: 'C:/Users/dev/AppData/Roaming/EDM/extension',
-        native_host: 'com.easydownloadmanager.host', version: '2.4.0',
+        native_host: 'com.easydownloadmanager.host', version: '2.4.1',
         aria2: { available: true, version: '1.37.0', running: false },
         components: {}, rules: { default: 'ask', min_bytes: 1048576, site_rules: {}, type_rules: {} }
       } }
@@ -103,7 +103,7 @@ function mockCall(method, args) {
         ffmpeg: { installed: false, available_version: '8.1.3-24-g92611900bb', size: 170541297, license: 'LGPL-2.1-or-later' }
       }, aria2: { available: true } }
     case 'update_status':
-      return { ok: true, status: { current_version: '2.4.0', public_key_configured: false, installer_ready: false } }
+      return { ok: true, status: { current_version: '2.4.1', public_key_configured: false, installer_ready: false } }
     case 'browser_pending':
       return { ok: true, pending: [] }
     case 'vault_status':
@@ -118,6 +118,25 @@ function mockCall(method, args) {
       return { ok: true, snapshots: MOCK_TRASH }
     case 'trash_restore':
       return { ok: true, id: 'mock-restored' }
+    case 'task_properties': {
+      const t = MOCK_TASKS.find(x => x.id === args[0])
+      if (!t) return { ok: false, error: '任务不存在' }
+      const path = t.result_path || `${t.save_path}/${t.filename}`
+      return { ok: true, id: t.id, path, filename: t.filename, url: t.url,
+               save_path: t.save_path, status: t.status, engine: 'internal',
+               downloaded: t.downloaded, total_size: t.total_size, exists: !!t.result_path,
+               size: t.downloaded, modified_at: t.created_at, created_at: t.created_at,
+               started_at: t.created_at, finished_at: t.status === 'completed' ? t.created_at + 60 : 0 }
+    }
+    case 'open_file':
+    case 'share_task':
+    case 'open_folder':
+    case 'move_task':
+    case 'rename_task':
+    case 'redownload_task':
+      return { ok: true, id: args[0], path: '' }
+    case 'pick_directory':
+      return { ok: true, paths: ['C:/Downloads/重新下载'] }
     case 'trash_purge':
       return { ok: true, count: MOCK_TRASH.length }
     case 'trash_purge_one': {

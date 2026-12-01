@@ -6,7 +6,7 @@
 [![CI](https://github.com/krait590/EasyDownloadManager/actions/workflows/ci.yml/badge.svg)](https://github.com/krait590/EasyDownloadManager/actions/workflows/ci.yml)
 ![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D6?logo=windows)
 ![Python](https://img.shields.io/badge/Python-3.13-blue?logo=python)
-![Version](https://img.shields.io/badge/version-2.4.0-orange)
+![Version](https://img.shields.io/badge/version-2.4.1-orange)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
 ---
@@ -30,6 +30,7 @@ EasyDownloadManager 把这些问题一次性解决，并封装成**所有 agent 
 | --- | --- |
 | **Agent 优先下载** | 断点续传、瞬时故障自动恢复、哈希校验、可信度判定、结构化日志、失败分类 |
 | **双引擎** | 公开 HTTP/FTP/BT/磁力优先 aria2 多源；异常回退内置引擎并保留已下载分片 |
+| **完整任务操作** | 右键菜单支持打开、分享、复制、移动、重命名、属性、重新下载与另存；目标文件被占用时安全换名 |
 | **浏览器接管插件** | Chrome / Edge MV3 扩展，按标签页嗅探资源、接管下载、失败自动回退浏览器 |
 | **隐私空间** | 隐私任务与元数据加密存储，主库/统计/日志/快照均不可见，未解锁不显示存在性 |
 | **页面媒体下载** | 内置 HLS VOD 与 DASH VOD：分辨率选择、AES-128、独立音轨、字幕；可选 yt-dlp / FFmpeg |
@@ -78,7 +79,7 @@ py -3 edm_cli.py download <URL> -o <保存目录> --name <文件名> --threads 8
 
 ### 3. 桌面应用
 
-Windows 10/11 x64，Vue + pywebview 界面。运行安装包 `EasyDownloadManager_Setup_2.4.0.exe` 即可，安装不需要管理员权限，升级会保留 `%APPDATA%\EDM` 中的配置、历史、组件和加密空间。
+Windows 10/11 x64，Vue + pywebview 界面。运行安装包 `EasyDownloadManager_Setup_2.4.1.exe` 即可，安装不需要管理员权限，升级会保留 `%APPDATA%\EDM` 中的配置、历史、组件和加密空间。
 
 ## 特色功能
 

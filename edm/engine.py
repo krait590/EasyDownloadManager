@@ -471,6 +471,60 @@ class DownloadManager:
         )
         return self.add_task(task)
 
+    def redownload_existing(self, task_id: str, save_path: Optional[str] = None,
+                            overwrite: bool = True) -> str:
+        """把现有任务重置为从头下载，保留 URL、请求头、代理和线程设置。"""
+        t = self.tasks.get(task_id)
+        if not t:
+            raise RuntimeError("任务不存在")
+        if t.get("status") in (TaskStatus.RUNNING.value, TaskStatus.QUEUED.value,
+                               TaskStatus.PAUSED.value) or self._active.get(task_id):
+            raise RuntimeError("请先暂停任务，再重新下载")
+
+        if save_path:
+            target_dir = Path(save_path)
+            if not target_dir.is_dir():
+                raise RuntimeError("保存目录不存在")
+            t["save_path"] = str(target_dir)
+
+        target = Path(t.get("save_path") or ".") / str(t.get("filename") or "")
+        if overwrite and t.get("filename") and target.exists():
+            # aria2 在目标已存在但控制文件缺失时可能拒绝续传；内置引擎会先下载到分片，
+            # 完成后原子替换；旧文件被占用时会安全另存，而不是让任务直接失败。
+            t["engine"] = "internal"
+        if target.name:
+            try:
+                target.with_name(target.name + ".aria2").unlink()
+            except (FileNotFoundError, PermissionError):
+                pass
+
+        shutil.rmtree(self._temp_dir() / task_id, ignore_errors=True)
+        t["downloaded"] = 0
+        t["total_size"] = 0
+        t["speed"] = 0.0
+        t["eta"] = 0.0
+        t["threads_info"] = []
+        t["error"] = ""
+        t["result_path"] = ""
+        t["snapshot_id"] = None
+        t["started_at"] = None
+        t["finished_at"] = None
+        t.pop("aria2_gid", None)
+        extra = t.setdefault("extra", {})
+        for key in ("retry_count", "retry_at", "aria2_fallback", "renamed_on_collision"):
+            extra.pop(key, None)
+        if overwrite:
+            extra["overwrite"] = True
+        else:
+            extra.pop("overwrite", None)
+        t["status"] = TaskStatus.QUEUED.value
+        with self._lock:
+            if task_id not in self._queue:
+                self._queue.append(task_id)
+        self.update_task(task_id)
+        self.events.emit("task_updated", task_id)
+        return task_id
+
     # ---------- 快照 ----------
     def _make_snapshot(self, t: dict, source: str = "completed", path: Optional[Path] = None,
                        duration: float = 0.0) -> int:
@@ -1081,6 +1135,11 @@ class DownloadManager:
             self.events.emit("notification", "资源抓取完成", f"共发现 {len(t['scrape_added'])} 个资源并加入队列")
             return
         t["result_path"] = str(path) if path else ""
+        if ttype == "file" and path and t.get("filename") and Path(path).name != t["filename"]:
+            t["filename"] = Path(path).name
+            if (t.get("extra") or {}).get("renamed_on_collision"):
+                self.events.emit("notification", "目标文件被占用，已另存为新文件",
+                                 t["filename"])
         # 哈希校验
         if ttype in ("file", "hls", "dash", "ytdlp") and t.get("expected_hash") and path and not t.get("to_vault"):
             try:
@@ -1234,6 +1293,8 @@ class DownloadManager:
         t["status"] = TaskStatus.FAILED.value
         if not private:
             self._record_error(t, msg, code, suggest_for(code, msg))
+            self.events.emit("notification", "下载失败",
+                             f"{t.get('filename') or t.get('url') or ''}: {msg[:180]}")
         self.update_task(tid)
         self.events.emit("task_updated", tid)
         self.events.emit("task_finished", tid, TaskStatus.FAILED.value)
