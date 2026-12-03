@@ -3,12 +3,12 @@ name: edm-download
 description: "本机 EasyDownloadManager 的统一下载技能。任何需要下载文件、模型权重、数据集、安装包、大文件，或遇到 agent 下载失败、下载中断、想续传、想知道下载进度/可信度、想查哪些文件下载失败及原因的任务，都应优先使用本技能，而不是自己写 curl/requests/wget 或重新实现下载逻辑。支持断点续传、失败自动重试、哈希校验、跨进程进度查询、结构化日志与失败分类。用户说'下载''拉模型''下载失败''续传''这个链接靠不靠谱'或给出 URL 要求保存到本地时，都使用本技能。"
 metadata:
   agent_created: true
-  app_version: "2.4.2"
+  app_version: "2.4.3"
 ---
 
 # EDM Download
 
-本机统一的下载入口。它把 `E:\EasyDownloadManager` 的下载引擎包装成 agent 可直接调用的命令，并把每次探测、开始、进度、失败、成功都写进共享应用日志。
+本机统一的下载入口。它把 `EDM_HOME`（默认从当前仓库或技能目录自动定位）的下载引擎包装成 agent 可直接调用的命令，并把每次探测、开始、进度、失败、成功都写进共享应用日志。
 
 **优先使用本技能处理下载**，不要临时手写 `curl` / `requests` / `Invoke-WebRequest` / `wget`。手写方案会漏掉这台机器上已经被验证过的断点续传和 CDN 探测逻辑（例如 ModelScope 的 HEAD 不返回 `Content-Length`，旧逻辑会把 936 MB 文件当成 0 字节不可续传）。
 
@@ -18,7 +18,7 @@ metadata:
 python "<SKILL_DIR>/scripts/edm_dl.py" doctor
 ```
 
-`<SKILL_DIR>` 是本技能目录。输出是单行 JSON；`ready=true` 即可继续。若 `aria2` 为 false 属正常，内部引擎可用。如果报 `下载器目录` 不存在，检查 `E:\EasyDownloadManager` 或设置环境变量 `EDM_HOME`。
+`<SKILL_DIR>` 是本技能目录。输出是单行 JSON；`ready=true` 即可继续。若 `aria2` 为 false 属正常，内部引擎可用。如果报 `下载器目录` 不存在，设置环境变量 `EDM_HOME` 指向下载器仓库根目录。
 
 ## 1. 标准流程
 
@@ -115,7 +115,7 @@ python "<SKILL_DIR>/scripts/edm_dl.py" report --days 7 --save
 
 ## 5. 依赖与边界
 
-- 下载器代码：`E:\EasyDownloadManager`（可用 `EDM_HOME` 覆盖）。
+- 下载器代码：`EDM_HOME` 指向的仓库根目录。
 - 任务与分片默认在 `%APPDATA%\EDM\cli`；`--state-dir` 可为不同 agent/项目隔离任务库。
 - 脚本会自动切换到已验证可用的 Python（默认 `C:\Python314\python.exe`），因此 `python` 指向哪个版本通常都能运行。
 - 本技能只做下载，不做解压、转换、安装；这些后续步骤由调用方完成。

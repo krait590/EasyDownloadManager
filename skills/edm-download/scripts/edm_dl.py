@@ -29,7 +29,21 @@ from pathlib import Path
 from typing import Any, Optional
 
 # ---------------------------------------------------------------- 路径与环境
-EDM_HOME = Path(os.environ.get("EDM_HOME", r"E:\EasyDownloadManager")).expanduser()
+def _resolve_edm_home() -> Path:
+    configured = str(os.environ.get("EDM_HOME") or "").strip()
+    candidates = [Path(configured)] if configured else []
+    candidates.extend([
+        Path.cwd(),
+        Path(__file__).resolve().parents[3],
+    ])
+    for candidate in candidates:
+        resolved = candidate.expanduser().resolve()
+        if (resolved / "edm" / "engine.py").is_file():
+            return resolved
+    return Path(configured).expanduser() if configured else Path.cwd().resolve()
+
+
+EDM_HOME = _resolve_edm_home()
 APPDATA = Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming")))
 LOG_DIR = APPDATA / "EDM" / "logs"
 JSONL_LOG = LOG_DIR / "edm-agent.jsonl"

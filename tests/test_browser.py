@@ -105,6 +105,27 @@ def test_browser_reject_remember_and_invalid_url():
             service.capture({"url": bad, "size": 9999999})
 
 
+def test_browser_capture_collapses_equivalent_pending_downloads():
+    engine, service = _service()
+    emitted = []
+    engine.events.on("browser_capture", emitted.append)
+    payload = {
+        "url": "https://xmsky2-my.sharepoint.com/personal/xm_aoe_top/_layouts/15/download.aspx?e=1",
+        "page_url": "https://pan.aoe.top/share/abc",
+        "filename": "Release 2.8.3.zip",
+        "size": 2149020,
+    }
+
+    first = service.capture({**payload, "capture_id": "dl-1"})
+    duplicate = service.capture({**payload, "capture_id": "dl-2", "size": 0})
+
+    assert first["action"] == duplicate["action"] == "confirm"
+    assert duplicate["capture_id"] == "dl-1"
+    assert duplicate["capture"]["capture_id"] == "dl-1"
+    assert len(service.pending()) == 1
+    assert len(emitted) == 1
+
+
 def test_media_selection_requires_explicit_cookie_and_ffmpeg_for_dash():
     engine, service = _service(FakeComponents())
     hls = service.media_download({"url": "https://cdn.test/v.m3u8", "filename": "v.m3u8",

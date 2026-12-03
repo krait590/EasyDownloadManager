@@ -2,6 +2,8 @@
 // All high-level decisions live in EDM; this worker only captures context and
 // restores a browser download when EDM cannot or does not accept it.
 
+importScripts("download-queue.js");
+
 const HOST_NAME = "com.easydownloadmanager.host";
 const AUTO_SNIFF_PORT = 8765;
 const reportedSniff = new Set();
@@ -31,18 +33,25 @@ const state = {
   resources: {},
   requests: {},
   pending: {},
+  fallbacks: {},
   minBytes: DEFAULT_MIN_BYTES,
   status: { connected: false, version: "", error: "" }
 };
 
 let storageReady = (async () => {
   try {
-    const saved = await chrome.storage.session.get(["edmResources", "edmPending", "edmMinBytes"]);
+    const saved = await chrome.storage.session.get([
+      "edmResources", "edmPending", "edmFallbacks", "edmMinBytes"
+    ]);
     if (saved.edmResources && typeof saved.edmResources === "object") {
       state.resources = saved.edmResources;
     }
     if (saved.edmPending && typeof saved.edmPending === "object") {
-      state.pending = saved.edmPending;
+      state.pending = EDMDownloadQueue.reconcilePending(saved.edmPending);
+    }
+    if (saved.edmFallbacks && typeof saved.edmFallbacks === "object") {
+      const claimed = EDMDownloadQueue.claimFallback(saved.edmFallbacks, {});
+      state.fallbacks = claimed.fallbacks;
     }
     if (Number.isFinite(saved.edmMinBytes) && saved.edmMinBytes >= 0) {
       state.minBytes = saved.edmMinBytes;
@@ -61,6 +70,7 @@ function schedulePersist() {
       await chrome.storage.session.set({
         edmResources: state.resources,
         edmPending: state.pending,
+        edmFallbacks: state.fallbacks,
         edmMinBytes: state.minBytes
       });
     } catch (error) {
@@ -367,6 +377,7 @@ async function persistStateNow() {
     await chrome.storage.session.set({
       edmResources: state.resources,
       edmPending: state.pending,
+      edmFallbacks: state.fallbacks,
       edmMinBytes: state.minBytes
     });
   } catch (error) {
@@ -544,6 +555,7 @@ async function restorePending(captureId) {
   const entry = state.pending[key];
   if (!entry) return false;
   delete state.pending[key];
+  state.fallbacks = EDMDownloadQueue.markFallback(state.fallbacks, entry.url);
   await persistStateNow();
   updatePendingBadge();
   if (!isHttp(entry.url)) return false;
@@ -551,12 +563,19 @@ async function restorePending(captureId) {
     await chrome.downloads.download({ url: entry.url, conflictAction: "uniquify" });
     return true;
   } catch (error) {
+    const claimed = EDMDownloadQueue.claimFallback(state.fallbacks, { url: entry.url });
+    state.fallbacks = claimed.fallbacks;
+    await persistStateNow();
     console.warn("EDM browser fallback failed", error);
     return false;
   }
 }
 
 async function restoreAllPending(reason) {
+  await storageReady;
+  state.pending = EDMDownloadQueue.reconcilePending(state.pending);
+  updatePendingBadge();
+  await persistStateNow();
   const ids = Object.keys(state.pending || {});
   for (const id of ids) await restorePending(id);
   if (ids.length) console.info("EDM restored browser downloads", reason, ids.length);
@@ -565,6 +584,13 @@ async function restoreAllPending(reason) {
 async function captureBrowserDownload(item) {
   await storageReady;
   if (!item || item.id === undefined) return;
+  const fallback = EDMDownloadQueue.claimFallback(state.fallbacks, item);
+  if (fallback.owned) {
+    state.fallbacks = fallback.fallbacks;
+    await persistStateNow();
+    return;
+  }
+  state.fallbacks = fallback.fallbacks;
   if (item.byExtensionId && item.byExtensionId === chrome.runtime.id) return;
   const url = String(item.finalUrl || item.url || "");
   if (!isHttp(url)) return;
@@ -579,11 +605,11 @@ async function captureBrowserDownload(item) {
   if (captureSiteExcluded(url, pageUrl, settings.captureExcludedSites)) return;
   const filename = String(item.filename || filenameOf(url)).slice(0, 512);
   const cookie = await cookieHeader(url);
-  const captureId = `dl-${item.id}`;
+  const fallbackId = `dl-${item.id}`;
   let response = null;
   try {
     response = await hostRequest("browser_capture", {
-      capture_id: captureId,
+      capture_id: fallbackId,
       browser_download_id: item.id,
       url,
       final_url: url,
@@ -604,12 +630,16 @@ async function captureBrowserDownload(item) {
   }
   if (!response || !["confirm", "accepted"].includes(response.action)) return;
   if (response.action === "confirm") {
+    const captureId = EDMDownloadQueue.canonicalCaptureId(response, fallbackId);
+    const existing = state.pending[captureId];
+    const capture = response.capture || {};
     state.pending[captureId] = {
-      url,
-      filename,
-      pageUrl,
-      createdAt: now()
+      url: String(capture.url || url),
+      filename: String(capture.filename || filename),
+      pageUrl: String(capture.page_url || pageUrl || ""),
+      createdAt: Number(existing && existing.createdAt || now())
     };
+    state.pending = EDMDownloadQueue.reconcilePending(state.pending);
     await persistStateNow();
     updatePendingBadge();
   }

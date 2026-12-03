@@ -50,6 +50,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Download, KeyRound, ShieldCheck } from 'lucide-vue-next'
 import { call } from '../api/bridge'
+import { mergePendingCapture, reconcilePending } from '../utils/browserPending'
 
 const pending = ref([])
 const busy = ref(false)
@@ -64,6 +65,9 @@ const displayUrl = computed(() => {
 })
 let offCapture = null
 let offDecision = null
+let refreshTimer = null
+let retryTimer = null
+let refreshBusy = false
 
 function formatSize(value) {
   const size = Number(value || 0)
@@ -76,9 +80,8 @@ function formatSize(value) {
 
 function addCapture(capture) {
   if (!capture || !capture.capture_id) return
-  const index = pending.value.findIndex(item => item.capture_id === capture.capture_id)
-  if (index >= 0) pending.value[index] = capture
-  else pending.value.push(capture)
+  pending.value = mergePendingCapture(pending.value, capture)
+  schedulePendingRefresh()
 }
 
 function removeCapture(captureId) {
@@ -86,8 +89,25 @@ function removeCapture(captureId) {
 }
 
 async function loadPending() {
-  const response = await call('browser_pending')
-  if (response && response.ok) pending.value = response.pending || []
+  if (refreshBusy) {
+    schedulePendingRefresh(100)
+    return
+  }
+  refreshBusy = true
+  try {
+    const response = await call('browser_pending')
+    if (response && response.ok) pending.value = reconcilePending(pending.value, response.pending || [])
+  } finally {
+    refreshBusy = false
+  }
+}
+
+function schedulePendingRefresh(delay = 180) {
+  if (retryTimer) clearTimeout(retryTimer)
+  retryTimer = setTimeout(() => {
+    retryTimer = null
+    loadPending().catch(() => {})
+  }, delay)
 }
 
 async function decide(accept) {
@@ -114,6 +134,7 @@ async function decide(accept) {
     })
   } catch (error) {
     window.EDM.emit('notification', { title: '浏览器下载确认失败', message: String(error.message || error) })
+    schedulePendingRefresh(0)
   } finally {
     busy.value = false
   }
@@ -125,11 +146,16 @@ onMounted(() => {
     if (payload && payload.capture_id) removeCapture(payload.capture_id)
   })
   loadPending().catch(() => {})
+  refreshTimer = setInterval(() => {
+    if (pending.value.length) schedulePendingRefresh(0)
+  }, 15000)
 })
 
 onUnmounted(() => {
   if (offCapture) offCapture()
   if (offDecision) offDecision()
+  if (refreshTimer) clearInterval(refreshTimer)
+  if (retryTimer) clearTimeout(retryTimer)
 })
 </script>
 

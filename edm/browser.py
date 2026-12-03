@@ -69,6 +69,15 @@ def _safe_url(value: str) -> str:
     return value
 
 
+def _capture_identity(url: str, filename: str) -> tuple[str, str]:
+    try:
+        parsed = urlsplit(url)
+        normalized_url = parsed._replace(fragment="").geturl()
+    except Exception:
+        normalized_url = str(url or "")
+    return normalized_url, str(filename or "").strip().lower()
+
+
 def _safe_headers(raw: Any) -> Dict[str, str]:
     if not isinstance(raw, dict):
         return {}
@@ -273,6 +282,9 @@ class BrowserService:
             capture_id = str(data.get("capture_id") or data.get("download_id") or uuid.uuid4().hex)[:128]
         except (TypeError, ValueError, CaptureError) as exc:
             raise CaptureError(str(exc)) from exc
+        if bool(data.get("self_origin")):
+            return {"action": "browser", "reason": "extension_request"}
+        identity = _capture_identity(url, filename)
         with self._lock:
             self._prune()
             if capture_id in self._results:
@@ -280,8 +292,15 @@ class BrowserService:
             if capture_id in self._pending:
                 return {"action": "confirm", "capture": self._public_pending(self._pending[capture_id]),
                         "capture_id": capture_id}
-        if bool(data.get("self_origin")):
-            return {"action": "browser", "reason": "extension_request"}
+            for pending_id, pending in self._pending.items():
+                if _capture_identity(
+                        pending.get("url", ""), pending.get("filename", "")) == identity:
+                    return {
+                        "action": "confirm",
+                        "capture": self._public_pending(pending),
+                        "capture_id": pending_id,
+                        "deduplicated": True,
+                    }
         threshold = max(0, int(self.engine.config.get("browser_intercept_min_bytes", DEFAULT_MIN_BYTES) or 0))
         if size > 0 and size < threshold and not data.get("force"):
             return {"action": "browser", "reason": "small_file", "capture_id": capture_id}

@@ -1,0 +1,42 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  mergePendingCapture,
+  reconcilePending
+} from '../src/utils/browserPending.js'
+
+const duplicate = {
+  url: 'https://xmsky2-my.sharepoint.com/personal/xm_aoe_top/_layouts/15/download.aspx?e=1',
+  filename: 'Release 2.8.3.zip',
+  size: 2149020
+}
+
+test('duplicate capture events collapse by the underlying download', () => {
+  let pending = mergePendingCapture([], {
+    ...duplicate,
+    capture_id: 'dl-1'
+  })
+  pending = mergePendingCapture(pending, {
+    ...duplicate,
+    size: 0,
+    capture_id: 'dl-2'
+  })
+
+  assert.equal(pending.length, 1)
+  assert.equal(pending[0].capture_id, 'dl-2')
+})
+
+test('server reconciliation removes expired captures and keeps real work', () => {
+  const current = [
+    { ...duplicate, capture_id: 'expired' },
+    { ...duplicate, url: 'https://example.com/tool.exe', capture_id: 'server-1' }
+  ]
+  const server = [
+    { ...duplicate, url: 'https://example.com/tool.exe', capture_id: 'server-1' }
+  ]
+
+  assert.deepEqual(
+    reconcilePending(current, server).map(item => item.capture_id),
+    ['server-1']
+  )
+})
