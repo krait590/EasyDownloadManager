@@ -1,8 +1,8 @@
-import os, json, shutil, platform
+import filecmp, os, json, shutil, platform
 from pathlib import Path
 
 APP_NAME = "EasyDownloadManager"
-APP_VERSION = "2.4.1"
+APP_VERSION = "2.4.2"
 NATIVE_HOST_NAME = "com.easydownloadmanager.host"
 EXTENSION_ID = "glkfnenjhhebbojbmlilgdelmmndlohn"
 CHROME_EXTENSION_ORIGIN = f"chrome-extension://{EXTENSION_ID}/"
@@ -47,7 +47,7 @@ def ensure_extension_dir() -> Path:
                 if item.is_file():
                     target = dst / item.relative_to(src)
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    if not target.exists() or target.stat().st_size != item.stat().st_size:
+                    if not target.exists() or not filecmp.cmp(item, target, shallow=False):
                         shutil.copy2(item, target)
     except Exception:
         pass

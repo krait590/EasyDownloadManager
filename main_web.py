@@ -25,7 +25,8 @@ def ui_url() -> str:
     """前端地址：开发服务器 > 构建产物 > 内联提示页。"""
     dev = os.environ.get("EDM_UI_DEV")
     if dev:
-        return dev
+        separator = "&" if "?" in dev else "?"
+        return f"{dev}{separator}edm_desktop=1"
     index = Path(__file__).resolve().parent / "edm" / "ui" / "dist" / "index.html"
     if index.exists():
         return index.as_uri()

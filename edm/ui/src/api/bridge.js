@@ -14,8 +14,55 @@ window.EDM = {
 
 // API 封装：dev 环境（无 pywebview）用 mock
 const hasBackend = () => !!(window.pywebview && window.pywebview.api)
+const isDesktopUI = () => {
+  try {
+    if (window.location && window.location.protocol === 'file:') return true
+    const params = new URLSearchParams((window.location && window.location.search) || '')
+    return params.get('edm_desktop') === '1'
+  } catch (e) {
+    return false
+  }
+}
+
+let backendWait = null
+function waitForBackend(timeoutMs = 8000) {
+  if (hasBackend()) return Promise.resolve(true)
+  if (backendWait) return backendWait
+  backendWait = new Promise((resolve) => {
+    let timer = null
+    let poll = null
+    let onReady = null
+    const cleanup = () => {
+      if (timer) clearTimeout(timer)
+      if (poll) clearInterval(poll)
+      if (onReady) window.removeEventListener('pywebviewready', onReady)
+    }
+    const finish = () => {
+      if (!hasBackend()) return
+      cleanup()
+      resolve(true)
+    }
+    onReady = finish
+    window.addEventListener('pywebviewready', onReady)
+    poll = setInterval(finish, 50)
+    timer = setTimeout(() => {
+      cleanup()
+      resolve(false)
+    }, timeoutMs)
+  }).then((ready) => {
+    if (!ready) backendWait = null
+    return ready
+  })
+  return backendWait
+}
+
 export async function call(method, ...args) {
-  if (!hasBackend()) return mockCall(method, args)
+  if (!hasBackend()) {
+    if (!isDesktopUI()) return mockCall(method, args)
+    if (!(await waitForBackend())) {
+      return { ok: false, error: '桌面桥接尚未就绪，请稍后重试' }
+    }
+  }
   return window.pywebview.api[method](...args)
 }
 
@@ -93,7 +140,7 @@ function mockCall(method, args) {
       return { ok: true, status: {
         extension_id: 'glkfnenjhhebbojbmlilgdelmmndlohn', pipe_running: true,
         host_chrome: true, host_edge: true, extension_dir: 'C:/Users/dev/AppData/Roaming/EDM/extension',
-        native_host: 'com.easydownloadmanager.host', version: '2.4.1',
+        native_host: 'com.easydownloadmanager.host', version: '2.4.2',
         aria2: { available: true, version: '1.37.0', running: false },
         components: {}, rules: { default: 'ask', min_bytes: 1048576, site_rules: {}, type_rules: {} }
       } }
@@ -103,7 +150,7 @@ function mockCall(method, args) {
         ffmpeg: { installed: false, available_version: '8.1.3-24-g92611900bb', size: 170541297, license: 'LGPL-2.1-or-later' }
       }, aria2: { available: true } }
     case 'update_status':
-      return { ok: true, status: { current_version: '2.4.1', public_key_configured: false, installer_ready: false } }
+      return { ok: true, status: { current_version: '2.4.2', public_key_configured: false, installer_ready: false } }
     case 'browser_pending':
       return { ok: true, pending: [] }
     case 'vault_status':

@@ -2,7 +2,9 @@
 """Desktop runtime wiring: browser service, local IPC, and Native Messaging dispatch."""
 from __future__ import annotations
 
+import json
 import os
+import sys
 import threading
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -11,7 +13,7 @@ from . import aria2
 from .browser import BrowserRules, BrowserService, CaptureError, MODES
 from .components import ComponentError, ComponentManager
 from .config import (APP_VERSION, CHROME_EXTENSION_ORIGIN, EXTENSION_ID,
-                     NATIVE_HOST_NAME, ensure_extension_dir)
+                     NATIVE_HOST_NAME, data_dir, ensure_extension_dir)
 from .ipc import AppPipeServer
 from .native_host import ProtocolError, response_error, response_ok, validate_request
 
@@ -29,6 +31,48 @@ def native_host_registered(browser: str) -> bool:
             return bool(value) and Path(value).is_file()
     except Exception:
         return False
+
+
+def build_native_host_manifest(executable) -> dict:
+    return {
+        "name": NATIVE_HOST_NAME,
+        "description": "EasyDownloadManager browser bridge",
+        "path": str(Path(executable).resolve()),
+        "type": "stdio",
+        "allowed_origins": [CHROME_EXTENSION_ORIGIN],
+    }
+
+
+def register_native_host(executable=None) -> Optional[Path]:
+    """Repair the per-user Chrome/Edge native-host registration when needed."""
+    if os.name != "nt":
+        return None
+    if executable is None:
+        if not getattr(sys, "frozen", False):
+            return None
+        executable = sys.executable
+    exe = Path(executable).resolve()
+    if not exe.is_file():
+        raise FileNotFoundError(str(exe))
+
+    manifest_path = data_dir() / "native-host" / f"{NATIVE_HOST_NAME}.json"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_text = json.dumps(
+        build_native_host_manifest(exe), ensure_ascii=False, indent=2) + "\n"
+    if not manifest_path.is_file() or manifest_path.read_text(
+            encoding="utf-8") != manifest_text:
+        manifest_path.write_text(manifest_text, encoding="utf-8")
+
+    import winreg
+    key_paths = (
+        rf"Software\Google\Chrome\NativeMessagingHosts\{NATIVE_HOST_NAME}",
+        rf"Software\Microsoft\Edge\NativeMessagingHosts\{NATIVE_HOST_NAME}",
+    )
+    for key_path in key_paths:
+        with winreg.CreateKeyEx(
+                winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_WRITE) as key:
+            winreg.SetValueEx(key, "", 0, winreg.REG_SZ, str(manifest_path))
+    return manifest_path
 
 
 def _clean_rules(raw: Any) -> dict:
@@ -52,6 +96,7 @@ class DesktopRuntime:
         self.components: ComponentManager = engine.components
         self.pipe: Optional[AppPipeServer] = None
         self._stop = threading.Event()
+        self.host_registration_error = ""
         self.browser = BrowserService(
             engine, self.components, show_window=self.show_window,
             broadcast=self.broadcast)
@@ -93,6 +138,7 @@ class DesktopRuntime:
             "native_host": NATIVE_HOST_NAME,
             "host_chrome": native_host_registered("chrome"),
             "host_edge": native_host_registered("edge"),
+            "host_registration_error": self.host_registration_error,
             "pipe_running": bool(self.pipe and self.pipe.running),
             "integration_enabled": bool(self.engine.config.get("browser_integration_enabled", True)),
             "rules": BrowserRules(self.engine.config).public(),
@@ -171,6 +217,16 @@ class DesktopRuntime:
         if self.pipe is None:
             self.pipe = AppPipeServer(self.handle)
         self.pipe.start()
+        errors = []
+        try:
+            ensure_extension_dir()
+        except Exception as exc:
+            errors.append(f"扩展目录同步失败: {exc}")
+        try:
+            register_native_host()
+        except Exception as exc:
+            errors.append(f"Native Messaging 注册失败: {exc}")
+        self.host_registration_error = "; ".join(errors)
 
     def stop(self):
         self._stop.set()

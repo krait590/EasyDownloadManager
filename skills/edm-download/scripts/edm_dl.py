@@ -307,6 +307,17 @@ def _row(state: Path, task_id: str) -> dict:
     return dict(db.get_task(task_id) or {})
 
 
+def _resolved_result_path(t: dict) -> str:
+    path = str(t.get("result_path") or "")
+    if path:
+        return path
+    if t.get("status") == "completed" and t.get("save_path") and t.get("filename"):
+        candidate = Path(str(t["save_path"])) / str(t["filename"])
+        if candidate.is_file():
+            return str(candidate)
+    return ""
+
+
 def _task_summary(t: dict) -> dict:
     error = str(t.get("error") or "")
     extra = t.get("extra") or {}
@@ -327,6 +338,7 @@ def _task_summary(t: dict) -> dict:
         if isinstance(extra, dict) else False,
         "speed_bps": int(float(t.get("speed") or 0)),
         "eta_seconds": int(float(t.get("eta") or 0)),
+        "path": _resolved_result_path(t),
     }
 
 
@@ -525,7 +537,7 @@ def cmd_download(args) -> int:
             row = _wait_and_log(engine, tid, state, timeout=args.wait,
                                 quiet=args.quiet, action=f"download.retry{attempt}")
         result = _task_summary(row)
-        result["path"] = str(row.get("result_path") or "")
+        result["path"] = _resolved_result_path(row)
         # 终态为 completed 时，历史重试错误不应改变结果判定。
         if row.get("status") == "completed" and result.get("error") \
                 and not str(result["error"]).startswith("哈希"):
@@ -560,7 +572,7 @@ def cmd_resume(args) -> int:
         row = _wait_and_log(engine, args.id, state, timeout=args.wait,
                             quiet=args.quiet, action="resume")
         result = _task_summary(row)
-        result["path"] = str(row.get("result_path") or "")
+        result["path"] = _resolved_result_path(row)
         if row.get("status") == "completed" and result.get("error") \
                 and not str(result["error"]).startswith("哈希"):
             result["stale_error"] = result["error"]
@@ -610,7 +622,7 @@ def cmd_status(args) -> int:
         _emit({"ok": False, "error": "任务不存在", "id": args.id})
         return 1
     result = _task_summary(row)
-    result["path"] = str(row.get("result_path") or "")
+    result["path"] = _resolved_result_path(row)
     result["progress_pct"] = round(result["downloaded"] * 100 / result["size"], 1) if result["size"] else 0.0
     if row.get("status") == "completed" and result.get("error") \
             and not str(result["error"]).startswith("哈希"):

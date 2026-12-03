@@ -3,7 +3,7 @@ name: edm-download
 description: "本机 EasyDownloadManager 的统一下载技能。任何需要下载文件、模型权重、数据集、安装包、大文件，或遇到 agent 下载失败、下载中断、想续传、想知道下载进度/可信度、想查哪些文件下载失败及原因的任务，都应优先使用本技能，而不是自己写 curl/requests/wget 或重新实现下载逻辑。支持断点续传、失败自动重试、哈希校验、跨进程进度查询、结构化日志与失败分类。用户说'下载''拉模型''下载失败''续传''这个链接靠不靠谱'或给出 URL 要求保存到本地时，都使用本技能。"
 metadata:
   agent_created: true
-  app_version: "2.4.1"
+  app_version: "2.4.2"
 ---
 
 # EDM Download
@@ -50,7 +50,7 @@ python "<SKILL_DIR>/scripts/edm_dl.py" download "<URL>" \
 - `--hash` 支持 `sha256:...` / `md5:...`；校验通过后 `trust.verdict` 才是 `trusted`，否则即使字节数对上也只是 `probable`。
 - 瞬时故障（TLS 重置、连接断开、超时、5xx）会**自动续传重试 2 次**，结果里的 `auto_resume_attempts` 说明用了几次；不想自动重试就传 `--auto-resume 0`。
 - 大文件建议 `--engine internal`；内部引擎的续传在本机已实测通过 936 MB 文件。
-- 目标文件被其他进程占用时，2.4.1+ 会自动另存为 `文件名 (1).扩展名`，结果里 `renamed_on_collision=true`。**始终以 stdout 的 `path` 为实际产物路径**，不要自行拼接 `--name`。
+- 目标文件被其他进程占用时，2.4.2+ 会自动另存为 `文件名 (1).扩展名`，结果里 `renamed_on_collision=true`。**始终以 stdout 的 `path` 为实际产物路径**，不要自行拼接 `--name`。
 
 ### 查进度 / 续传
 

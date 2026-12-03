@@ -86,10 +86,12 @@ def _launch_app():
 
 
 class NativeMessagingHost:
-    def __init__(self, stdin: BinaryIO, stdout: BinaryIO, argv: Optional[list[str]] = None):
+    def __init__(self, stdin: BinaryIO, stdout: BinaryIO, argv: Optional[list[str]] = None,
+                 pipe_name: Optional[str] = None):
         self.stdin = stdin
         self.stdout = stdout
         self.argv = list(argv or [])
+        self.pipe_name = pipe_name
         self._out_lock = threading.Lock()
         self.command: Optional[NamedPipeClient] = None
         self.events: Optional[NamedPipeClient] = None
@@ -107,21 +109,21 @@ class NativeMessagingHost:
 
     def _connect(self, timeout: float = 12.0):
         try:
-            command = NamedPipeClient.connect(timeout=0.5)
+            command = NamedPipeClient.connect(self.pipe_name, timeout=0.5)
         except IPCError:
             _launch_app()
             deadline = time.monotonic() + timeout
             command = None
             while time.monotonic() < deadline:
                 try:
-                    command = NamedPipeClient.connect(timeout=0.5)
+                    command = NamedPipeClient.connect(self.pipe_name, timeout=0.5)
                     break
                 except IPCError:
                     time.sleep(0.15)
             if command is None:
                 raise IPCError("EDM 启动超时")
         try:
-            events = NamedPipeClient.connect(timeout=2.0)
+            events = NamedPipeClient.connect(self.pipe_name, timeout=2.0)
             events.subscribe()
         except Exception:
             command.close()
@@ -129,15 +131,7 @@ class NativeMessagingHost:
         self.command = command
         self.events = events
         self._connected.set()
-        threading.Thread(target=self._forward_responses, daemon=True).start()
         threading.Thread(target=self._forward_events, daemon=True).start()
-
-    def _forward_responses(self):
-        try:
-            while True:
-                self.write(self.command.read_message())
-        except Exception as exc:
-            self._host_lost(str(exc))
 
     def _forward_events(self):
         try:
@@ -196,10 +190,13 @@ class NativeMessagingHost:
                 continue
             try:
                 self.command.write_message(request)
+                response = self.command.read_message()
             except Exception as exc:
                 self.write(response_error(request.get("id", ""), str(exc), "host_unavailable"))
                 self._host_lost(str(exc))
                 break
+            self.write(response)
+        self._fatal.set()
         for connection in (self.command, self.events):
             if connection:
                 connection.close()

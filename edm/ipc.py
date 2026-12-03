@@ -217,7 +217,13 @@ class FramedPipeConnection:
             return
         self._closed = True
         if self.handle:
-            ctypes.windll.kernel32.CloseHandle(self.handle)
+            kernel32 = ctypes.windll.kernel32
+            try:
+                kernel32.CancelIoEx.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+                kernel32.CancelIoEx(self.handle, None)
+            except Exception:
+                pass
+            kernel32.CloseHandle(self.handle)
         self.handle = None
 
     def __enter__(self):

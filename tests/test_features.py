@@ -94,6 +94,18 @@ def test_sniff_index_and_native_protocol():
             pass
 
 
+def test_native_host_manifest_uses_fixed_origin():
+    from edm.runtime import build_native_host_manifest
+
+    manifest = build_native_host_manifest(Path(r"C:\Program Files\EDM\EasyDownloadManager.exe"))
+    assert manifest["name"] == "com.easydownloadmanager.host"
+    assert manifest["type"] == "stdio"
+    assert manifest["path"] == r"C:\Program Files\EDM\EasyDownloadManager.exe"
+    assert manifest["allowed_origins"] == [
+        "chrome-extension://glkfnenjhhebbojbmlilgdelmmndlohn/"
+    ]
+
+
 def test_engine_sniff_task_and_save_dir():
     tmp = Path(tempfile.mkdtemp())
     eng = _engine(tmp)
@@ -133,6 +145,7 @@ if __name__ == "__main__":
     test_categorizer_helpers(); print("categorizer OK")
     test_sniffer_detection(); print("sniffer detect OK")
     test_sniff_index_and_native_protocol(); print("native protocol OK")
+    test_native_host_manifest_uses_fixed_origin(); print("native host manifest OK")
     test_engine_sniff_task_and_save_dir(); print("engine sniff task OK")
     test_vault_category_and_rename(); print("vault category OK")
     print("ALL FEATURE TESTS PASSED")

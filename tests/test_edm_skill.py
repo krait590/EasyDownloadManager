@@ -43,3 +43,17 @@ def test_edm_skill_reports_collision_renamed_output():
     })
 
     assert summary["renamed_on_collision"] is True
+
+
+def test_edm_skill_resolves_completed_path_after_restart(tmp_path):
+    mod = _load_skill_script()
+    output = tmp_path / "model.onnx"
+    output.write_bytes(b"model")
+
+    summary = mod._task_summary({
+        "status": "completed",
+        "filename": "model.onnx",
+        "save_path": str(tmp_path),
+    })
+
+    assert summary["path"] == str(output)

@@ -5,7 +5,8 @@ export const useTasksStore = defineStore('tasks', {
   state: () => ({
     items: [],
     filter: 'all',
-    selectedIds: []
+    selectedIds: [],
+    loaded: false
   }),
   getters: {
     selectedCount(state) {
@@ -16,7 +17,10 @@ export const useTasksStore = defineStore('tasks', {
     // 拉取任务列表（后端按 filter 过滤）
     async refresh() {
       const res = await call('list_tasks', this.filter)
-      if (res && res.ok) this.items = res.tasks || []
+      if (res && res.ok) {
+        this.items = res.tasks || []
+        this.loaded = true
+      }
       // 清理已不存在任务的选择
       const ids = new Set(this.items.map(t => t.id))
       this.selectedIds = this.selectedIds.filter(id => ids.has(id))

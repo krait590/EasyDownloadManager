@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "EasyDownloadManager Browser Bridge",
-  "version": "2.4.1",
+  "version": "2.4.2",
   "description": "将 Chrome/Edge 下载和页面媒体安全接入 EasyDownloadManager。",
   "minimum_chrome_version": "114",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3kApWiTadonJ6Lar8d7n+McuQLYh5hGwNwdfLYKcgafCoSgVtkkWfrdmiBSOPm9xtT37Gf0adalkLPbA9X5dmeY3Y1fR3pFh2PHdzrM1xjbvCkW7yPOwZyqiL4svVxvt0XrEpSY56vMr6TRmA3hFbasB9AbaDHjjv9nQocA6f0zeMfIPVDTXhSLgTrUI7p43o7SkA47nRWV66cm40v4qXFRwHuZGHdf4K1PkRvR9JOO8Cy+WVEac9KK/SJjods4lQn38Bolc3YRSKBR14b4jbpVu8OrqZajE/C/5ucbLCY8lXW0Hua+tqQ0JQzVJsItn3+d1A0bE+fSx4fLYOR845QIDAQAB",
@@ -16,11 +16,23 @@
     "scripting"
   ],
   "host_permissions": ["<all_urls>"],
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
   "background": {
     "service_worker": "background.js"
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "EasyDownloadManager"
+    "default_title": "EasyDownloadManager",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
   }
 }

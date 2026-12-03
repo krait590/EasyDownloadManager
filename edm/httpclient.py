@@ -98,8 +98,13 @@ def _connect(target_host: str, target_port: int, tls: bool, proxy: Optional[Tupl
             raw = socket.create_connection((phost, pport), timeout=timeout)
             if tls:
                 # HTTP 代理 + HTTPS 目标 → CONNECT 隧道
-                raw.sendall(f"CONNECT {target_host}:{target_port} HTTP/1.1\r\nHost: {target_host}:{target_port}\r\n"
-                            + (f"Proxy-Authorization: {pauth}\r\n" if pauth else "") + "\r\n".encode())
+                connect_request = (
+                    f"CONNECT {target_host}:{target_port} HTTP/1.1\r\n"
+                    f"Host: {target_host}:{target_port}\r\n"
+                    f"{f'Proxy-Authorization: {pauth}\r\n' if pauth else ''}"
+                    "\r\n"
+                )
+                raw.sendall(connect_request.encode())
                 buf = b""
                 while b"\r\n\r\n" not in buf:
                     chunk = raw.recv(4096)

@@ -71,7 +71,7 @@
           @update:selected="store.toggleSelect(t.id)"
         />
         <EmptyState
-          v-if="visibleTasks.length === 0"
+          v-if="store.loaded && visibleTasks.length === 0"
           :icon="DownloadCloud"
           :title="hasFilter ? '该分类下暂无任务' : '暂无下载任务'"
           :desc="hasFilter ? '' : '点击右上角新建，或从浏览器扩展发起下载'"
