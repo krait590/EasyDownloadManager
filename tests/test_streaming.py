@@ -261,7 +261,7 @@ def _wait_private(engine, task_id: str, timeout: float = 30):
     deadline = time.time() + timeout
     while time.time() < deadline:
         current = engine.get_task(task_id)
-        if current is None or current["status"] in ("completed", "failed"):
+        if current is None or current["status"] in ("failed", "cancelled"):
             return current
         time.sleep(0.1)
     return engine.get_task(task_id)
