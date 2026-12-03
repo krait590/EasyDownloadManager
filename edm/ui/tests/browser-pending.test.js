@@ -40,3 +40,16 @@ test('server reconciliation removes expired captures and keeps real work', () =>
     ['server-1']
   )
 })
+
+test('browser uniquify filename variants collapse to the underlying URL', () => {
+  const server = Array.from({ length: 100 }, (_, index) => ({
+    url: 'https://download.test/WorkBuddy.exe',
+    filename: index ? `WorkBuddy (${index}).exe` : 'WorkBuddy.exe',
+    capture_id: `server-${index}`
+  }))
+
+  assert.deepEqual(
+    reconcilePending([], server).map(item => item.capture_id),
+    ['server-0']
+  )
+})

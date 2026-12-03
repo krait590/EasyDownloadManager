@@ -25,6 +25,7 @@ _SENSITIVE_HEADERS_SKIP = {
 }
 _HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
 _UNSAFE_NAME_RE = re.compile(r'[\x00-\x1f<>:"/\\|?*]+')
+_UNIQUIFY_SUFFIX_RE = re.compile(r"(?: \(\d+\))+(?=\.[^.]+$|$)")
 
 
 class CaptureError(ValueError):
@@ -75,7 +76,9 @@ def _capture_identity(url: str, filename: str) -> tuple[str, str]:
         normalized_url = parsed._replace(fragment="").geturl()
     except Exception:
         normalized_url = str(url or "")
-    return normalized_url, str(filename or "").strip().lower()
+    stable_name = _UNIQUIFY_SUFFIX_RE.sub(
+        "", Path(str(filename or "").strip()).name).strip().lower()
+    return normalized_url, stable_name
 
 
 def _safe_headers(raw: Any) -> Dict[str, str]:
@@ -403,6 +406,26 @@ class BrowserService:
             self._prune()
             rows = sorted(self._pending.values(), key=lambda x: x.get("created_at", 0), reverse=True)
             return [self._public_pending(x) for x in rows]
+
+    def cancel_all(self) -> dict:
+        """Discard every confirmation without restarting the captured downloads."""
+        with self._lock:
+            self._prune()
+            capture_ids = list(self._pending)
+            now = time.time()
+            for capture_id in capture_ids:
+                self._results[capture_id] = {
+                    "action": "browser",
+                    "capture_id": capture_id,
+                    "accepted": False,
+                    "fallback_to_browser": False,
+                    "reason": "pending_cleared",
+                    "created_at": now,
+                }
+            self._pending.clear()
+        result = {"capture_ids": capture_ids, "count": len(capture_ids)}
+        self._emit("browser_pending_cleared", result)
+        return result
 
     def pending_one(self, capture_id: str) -> Optional[dict]:
         with self._lock:

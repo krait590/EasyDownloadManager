@@ -126,6 +126,51 @@ def test_browser_capture_collapses_equivalent_pending_downloads():
     assert len(emitted) == 1
 
 
+def test_browser_capture_collapses_browser_uniquify_filename_variants():
+    engine, service = _service()
+    payload = {
+        "url": "https://download.test/WorkBuddy.exe",
+        "page_url": "https://www.workbuddy.cn/",
+        "size": 5000000,
+    }
+
+    first = service.capture({**payload, "capture_id": "dl-1", "filename": "WorkBuddy.exe"})
+    duplicate = service.capture({
+        **payload,
+        "capture_id": "dl-2",
+        "filename": "WorkBuddy (1).exe",
+    })
+
+    assert first["action"] == duplicate["action"] == "confirm"
+    assert duplicate["capture_id"] == "dl-1"
+    assert len(service.pending()) == 1
+
+
+def test_browser_cancel_all_discards_queue_and_notifies_extension():
+    engine, service = _service()
+    cleared = []
+    engine.events.on("browser_pending_cleared", cleared.append)
+    service.capture({
+        "capture_id": "dl-1",
+        "url": "https://download.test/one.exe",
+        "filename": "one.exe",
+        "size": 5000000,
+    })
+    service.capture({
+        "capture_id": "dl-2",
+        "url": "https://download.test/two.exe",
+        "filename": "two.exe",
+        "size": 5000000,
+    })
+
+    result = service.cancel_all()
+
+    assert result["count"] == 2
+    assert set(result["capture_ids"]) == {"dl-1", "dl-2"}
+    assert service.pending() == []
+    assert cleared == [{"capture_ids": result["capture_ids"], "count": 2}]
+
+
 def test_media_selection_requires_explicit_cookie_and_ffmpeg_for_dash():
     engine, service = _service(FakeComponents())
     hls = service.media_download({"url": "https://cdn.test/v.m3u8", "filename": "v.m3u8",

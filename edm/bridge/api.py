@@ -736,6 +736,12 @@ class BridgeAPI:
         return {"ok": True, "result": self.browser_service.decide(dict(opts or {}))}
 
     @_safe
+    def browser_cancel_all(self) -> dict:
+        if self.browser_service is None:
+            return {"ok": False, "error": "浏览器运行时未启动"}
+        return {"ok": True, "result": self.browser_service.cancel_all()}
+
+    @_safe
     def browser_capture(self, opts: Optional[dict] = None) -> dict:
         if self.browser_service is None:
             return {"ok": False, "error": "浏览器运行时未启动"}
@@ -1145,6 +1151,8 @@ class BridgeAPI:
         bus.on("sniff_changed", lambda: self._push("sniff_changed", {}))
         bus.on("browser_capture", lambda data: self._push("browser_capture", dict(data or {})))
         bus.on("browser_decision", lambda data: self._push("browser_decision", dict(data or {})))
+        bus.on("browser_pending_cleared",
+               lambda data: self._push("browser_pending_cleared", dict(data or {})))
         bus.on("browser_rules_changed", lambda data: self._push("browser_rules_changed", dict(data or {})))
         for name in ("link_devices_changed", "link_peers_changed", "link_pairs_changed",
                      "link_offers_changed"):

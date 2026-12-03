@@ -33,7 +33,7 @@ if (-not $iscc) { throw "Inno Setup 6 was not found" }
 & $iscc (Join-Path $root "installer.iss")
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed" }
 
-$setup = Join-Path $root "installer\EasyDownloadManager_Setup_2.4.3.exe"
+$setup = Join-Path $root "installer\EasyDownloadManager_Setup_2.4.4.exe"
 if (-not (Test-Path -LiteralPath $setup)) { throw "Setup output was not produced" }
 $size = (Get-Item -LiteralPath $setup).Length
 if ($size -gt 50000000) {

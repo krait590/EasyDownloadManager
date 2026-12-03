@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from edm.database import Database
 from edm.config import Config
 from edm.engine import DownloadManager
+from edm.browser import BrowserService
 from edm.models import DownloadTask
 from edm.vault import Vault
 from edm.torrent import bencode
@@ -34,6 +35,23 @@ def test_config_get_returns_full_dict_with_save_dir():
     res = api.config_get()
     assert res["ok"] is True
     assert "save_dir" in res
+
+
+def test_browser_cancel_all_clears_pending_through_bridge():
+    api = _make_api()
+    api.browser_service = BrowserService(api.engine)
+    api.browser_service.capture({
+        "capture_id": "dl-1",
+        "url": "https://download.test/tool.exe",
+        "filename": "tool.exe",
+        "size": 5000000,
+    })
+
+    result = api.browser_cancel_all()
+
+    assert result["ok"] is True
+    assert result["result"]["count"] == 1
+    assert api.browser_pending()["pending"] == []
 
 
 def test_config_set_then_get():

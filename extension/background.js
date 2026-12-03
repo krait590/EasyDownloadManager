@@ -3,6 +3,7 @@
 // restores a browser download when EDM cannot or does not accept it.
 
 importScripts("download-queue.js");
+importScripts("window-state.js");
 
 const HOST_NAME = "com.easydownloadmanager.host";
 const AUTO_SNIFF_PORT = 8765;
@@ -417,6 +418,12 @@ function handleNativeEvent(message) {
     }
     return;
   }
+  if (event === "browser_pending_cleared") {
+    state.pending = EDMDownloadQueue.clearPending(state.pending, payload.capture_ids);
+    updatePendingBadge();
+    persistStateNow();
+    return;
+  }
   if (event === "browser_capture") {
     updatePendingBadge();
   }
@@ -577,8 +584,25 @@ async function restoreAllPending(reason) {
   updatePendingBadge();
   await persistStateNow();
   const ids = Object.keys(state.pending || {});
+  if (!ids.length) return;
+  if (!(await hasVisibleBrowserWindow())) {
+    console.info("EDM deferred browser restore without a visible window", reason, ids.length);
+    return;
+  }
   for (const id of ids) await restorePending(id);
-  if (ids.length) console.info("EDM restored browser downloads", reason, ids.length);
+  console.info("EDM restored browser downloads", reason, ids.length);
+}
+
+async function hasVisibleBrowserWindow() {
+  try {
+    const windows = await chrome.windows.getAll({
+      populate: false,
+      windowTypes: ["normal"]
+    });
+    return EDMWindowState.hasVisibleNormalWindow(windows);
+  } catch (_) {
+    return false;
+  }
 }
 
 async function captureBrowserDownload(item) {
@@ -592,6 +616,7 @@ async function captureBrowserDownload(item) {
   }
   state.fallbacks = fallback.fallbacks;
   if (item.byExtensionId && item.byExtensionId === chrome.runtime.id) return;
+  if (!(await hasVisibleBrowserWindow())) return;
   const url = String(item.finalUrl || item.url || "");
   if (!isHttp(url)) return;
   const size = Math.max(0, Number(item.totalBytes || item.fileSize || 0));

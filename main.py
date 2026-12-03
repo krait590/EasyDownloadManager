@@ -126,12 +126,20 @@ def selftest() -> int:
             assert aria_task["engine"] == "aria2"
         finally:
             aria_client.shutdown()
-        from edm.config import extension_dir, EXTENSION_ID, CHROME_EXTENSION_ORIGIN
+        from edm.config import extension_dir, EXTENSION_ID, CHROME_EXTENSION_ORIGIN, NATIVE_HOST_NAME
         ext = extension_dir()
         ext_manifest = json.loads((ext / "manifest.json").read_text(encoding="utf-8"))
         assert ext_manifest.get("background", {}).get("service_worker") == "background.js"
         assert (ext / "popup.html").is_file() and (ext / "popup.js").is_file()
+        assert (ext / "download-queue.js").is_file() and (ext / "window-state.js").is_file()
         assert CHROME_EXTENSION_ORIGIN == f"chrome-extension://{EXTENSION_ID}/"
+        native_manifest = Path(sys.executable).with_name(f"{NATIVE_HOST_NAME}.json")
+        if native_manifest.is_file():
+            native_host = json.loads(native_manifest.read_text(encoding="utf-8"))
+            assert Path(str(native_host.get("path") or "")).resolve() == Path(sys.executable).resolve(), \
+                "native host manifest path mismatch"
+            assert CHROME_EXTENSION_ORIGIN in (native_host.get("allowed_origins") or []), \
+                "native host origin mismatch"
         from main_web import ui_url
         assert "edm/ui/dist/index.html" in ui_url().replace(chr(92), "/"), "Web UI assets are missing"
         dash_manifest = ('<MPD type="static" mediaPresentationDuration="PT2S"><Period>'

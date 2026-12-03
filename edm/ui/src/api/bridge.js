@@ -140,7 +140,7 @@ function mockCall(method, args) {
       return { ok: true, status: {
         extension_id: 'glkfnenjhhebbojbmlilgdelmmndlohn', pipe_running: true,
         host_chrome: true, host_edge: true, extension_dir: 'C:/Users/dev/AppData/Roaming/EDM/extension',
-        native_host: 'com.easydownloadmanager.host', version: '2.4.3',
+        native_host: 'com.easydownloadmanager.host', version: '2.4.4',
         aria2: { available: true, version: '1.37.0', running: false },
         components: {}, rules: { default: 'ask', min_bytes: 1048576, site_rules: {}, type_rules: {} }
       } }
@@ -150,9 +150,11 @@ function mockCall(method, args) {
         ffmpeg: { installed: false, available_version: '8.1.3-24-g92611900bb', size: 170541297, license: 'LGPL-2.1-or-later' }
       }, aria2: { available: true } }
     case 'update_status':
-      return { ok: true, status: { current_version: '2.4.3', public_key_configured: false, installer_ready: false } }
+      return { ok: true, status: { current_version: '2.4.4', public_key_configured: false, installer_ready: false } }
     case 'browser_pending':
       return { ok: true, pending: [] }
+    case 'browser_cancel_all':
+      return { ok: true, result: { capture_ids: [], count: 0 } }
     case 'vault_status':
       return { ok: true, exists: false, mounted: false }
     case 'vault_list':

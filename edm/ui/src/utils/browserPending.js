@@ -8,8 +8,15 @@ function normalizedUrl(value) {
   }
 }
 
+function stableFilename(value) {
+  return String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/(?: \(\d+\))+(?=\.[^.]+$|$)/, '')
+}
+
 function captureIdentity(item) {
-  const filename = String(item && item.filename || '').trim().toLowerCase()
+  const filename = stableFilename(item && item.filename)
   return `${normalizedUrl(item && item.url)}\n${filename}`
 }
 

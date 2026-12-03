@@ -17,8 +17,15 @@
     }
   }
 
+  function stableFilename(value) {
+    return String(value || "")
+      .trim()
+      .toLowerCase()
+      .replace(/(?: \(\d+\))+(?=\.[^.]+$|$)/, "");
+  }
+
   function captureKey(entry) {
-    const filename = String(entry && entry.filename || "").trim().toLowerCase();
+    const filename = stableFilename(entry && entry.filename);
     return `${normalizeUrl(entry && entry.url)}\n${filename}`;
   }
 
@@ -41,16 +48,31 @@
     );
   }
 
+  function clearPending(raw, captureIds, at = Date.now()) {
+    const next = { ...(raw || {}) };
+    for (const id of Array.from(captureIds || [])) delete next[String(id)];
+    return reconcilePending(next, at);
+  }
+
   function markFallback(raw, url, at = Date.now(), ttlMs = FALLBACK_TTL_MS) {
     const result = {};
     for (const [key, value] of Object.entries(raw || {})) {
       const createdAt = Number(value && value.createdAt || 0);
       if (Number.isFinite(createdAt) && createdAt >= at - ttlMs) {
-        result[key] = { createdAt };
+        result[key] = {
+          createdAt,
+          remaining: Math.max(1, Number(value && value.remaining || 1))
+        };
       }
     }
     const key = normalizeUrl(url);
-    if (key) result[key] = { createdAt: at };
+    if (key) {
+      const previous = result[key];
+      result[key] = {
+        createdAt: at,
+        remaining: Math.max(1, Number(previous && previous.remaining || 0) + 1)
+      };
+    }
     return result;
   }
 
@@ -64,7 +86,12 @@
       const marker = fallbacks[key];
       const createdAt = Number(marker && marker.createdAt || 0);
       if (Number.isFinite(createdAt) && createdAt >= at - ttlMs) {
-        delete fallbacks[key];
+        const remaining = Math.max(1, Number(marker && marker.remaining || 1));
+        if (remaining > 1) {
+          fallbacks[key] = { ...marker, remaining: remaining - 1 };
+        } else {
+          delete fallbacks[key];
+        }
         return { owned: true, fallbacks };
       }
     }
@@ -92,8 +119,10 @@
     FALLBACK_TTL_MS,
     MAX_PENDING,
     normalizeUrl,
+    stableFilename,
     captureKey,
     reconcilePending,
+    clearPending,
     markFallback,
     claimFallback,
     canonicalCaptureId

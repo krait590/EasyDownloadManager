@@ -38,6 +38,46 @@ test('a restored browser download is ignored exactly once', () => {
   assert.equal(second.owned, false)
 })
 
+test('a browser restore batch ignores every download even when URLs match', () => {
+  let fallbacks = {}
+  for (let i = 0; i < 100; i += 1) {
+    fallbacks = queue.markFallback(fallbacks, url, now + i)
+  }
+
+  for (let i = 0; i < 100; i += 1) {
+    const claimed = queue.claimFallback(fallbacks, { url, finalUrl: url }, now + 1000 + i)
+    assert.equal(claimed.owned, true)
+    fallbacks = claimed.fallbacks
+  }
+
+  const next = queue.claimFallback(fallbacks, { url, finalUrl: url }, now + 2000)
+  assert.equal(next.owned, false)
+})
+
+test('browser uniquify filename variants collapse before restore', () => {
+  const pending = {}
+  for (let i = 0; i < 130; i += 1) {
+    pending[`dl-${i}`] = {
+      url,
+      filename: i ? `Release 2.8.3 (${i}).zip` : 'Release 2.8.3.zip',
+      createdAt: now - 1000 + i
+    }
+  }
+
+  assert.equal(Object.keys(queue.reconcilePending(pending, now)).length, 1)
+})
+
+test('clearing selected captures leaves unrelated browser work pending', () => {
+  const pending = {
+    'dl-1': { url: 'https://download.test/one.exe', filename: 'one.exe', createdAt: now },
+    'dl-2': { url: 'https://download.test/two.exe', filename: 'two.exe', createdAt: now + 1 }
+  }
+
+  const remaining = queue.clearPending(pending, ['dl-1'], now + 2)
+
+  assert.deepEqual(Object.keys(remaining), ['dl-2'])
+})
+
 test('an extension request uses the canonical backend capture id', () => {
   assert.equal(
     queue.canonicalCaptureId({

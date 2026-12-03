@@ -1,6 +1,6 @@
 ; EasyDownloadManager 2.4 installer (Inno Setup 6)
 #define AppName "EasyDownloadManager"
-#define AppVersion "2.4.3"
+#define AppVersion "2.4.4"
 #define AppPublisher "EDM"
 #define NativeHostName "com.easydownloadmanager.host"
 #define ExtensionOrigin "chrome-extension://glkfnenjhhebbojbmlilgdelmmndlohn/"
@@ -86,7 +86,9 @@ begin
   for I := 1 to Length(Value) do
   begin
     Code := Ord(Value[I]);
-    if Code < 128 then
+    if Code = 92 then
+      Result := Result + '\\'
+    else if Code < 128 then
       Result := Result + Value[I]
     else
       Result := Result + '\u' +
@@ -102,7 +104,6 @@ var
   ManifestPath, ExePath, JsonText: String;
 begin
   ExePath := JsonEscapedPath(ExpandConstant('{app}\EasyDownloadManager.exe'));
-  StringChangeEx(ExePath, '\', '\\', True);
   ManifestPath := ExpandConstant('{app}\{#NativeHostName}.json');
   JsonText := '{"name":"{#NativeHostName}","description":"EasyDownloadManager browser bridge",' +
               '"path":"' + ExePath + '","type":"stdio","allowed_origins":["{#ExtensionOrigin}"]}';

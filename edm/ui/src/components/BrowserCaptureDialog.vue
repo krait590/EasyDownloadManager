@@ -23,7 +23,7 @@
 
         <div class="notice-row">
           <ShieldCheck :size="15" />
-          <span>接受后浏览器下载将被取消，由 EDM 与 aria2 续传。拒绝会立即交还浏览器。</span>
+          <span>接受后由 EDM 接管；拒绝会恢复浏览器下载。</span>
         </div>
 
         <label class="remember-row">
@@ -36,8 +36,17 @@
         </label>
 
         <footer>
-          <button class="reject" :disabled="busy" @click="decide(false)">交还浏览器</button>
-          <button class="accept" :disabled="busy" @click="decide(true)">
+          <button
+            v-if="pending.length > 1"
+            class="cancel-all"
+            :disabled="modalBusy"
+            @click="cancelAll"
+          >
+            <X :size="15" />
+            {{ clearingAll ? '取消中…' : '全部取消' }}
+          </button>
+          <button class="reject" :disabled="modalBusy" @click="decide(false)">交还浏览器</button>
+          <button class="accept" :disabled="modalBusy" @click="decide(true)">
             {{ busy ? '处理中…' : '使用 EDM 下载' }}
           </button>
         </footer>
@@ -48,14 +57,16 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { Download, KeyRound, ShieldCheck } from 'lucide-vue-next'
+import { Download, KeyRound, ShieldCheck, X } from 'lucide-vue-next'
 import { call } from '../api/bridge'
 import { mergePendingCapture, reconcilePending } from '../utils/browserPending'
 
 const pending = ref([])
 const busy = ref(false)
+const clearingAll = ref(false)
 const rememberScope = ref('')
 const current = computed(() => pending.value[0] || null)
+const modalBusy = computed(() => busy.value || clearingAll.value)
 const displayUrl = computed(() => {
   if (!current.value) return ''
   try {
@@ -65,6 +76,7 @@ const displayUrl = computed(() => {
 })
 let offCapture = null
 let offDecision = null
+let offCleared = null
 let refreshTimer = null
 let retryTimer = null
 let refreshBusy = false
@@ -111,7 +123,7 @@ function schedulePendingRefresh(delay = 180) {
 }
 
 async function decide(accept) {
-  if (!current.value || busy.value) return
+  if (!current.value || modalBusy.value) return
   const item = current.value
   busy.value = true
   try {
@@ -140,10 +152,37 @@ async function decide(accept) {
   }
 }
 
+async function cancelAll() {
+  if (!pending.value.length || modalBusy.value) return
+  const count = pending.value.length
+  clearingAll.value = true
+  try {
+    const response = await call('browser_cancel_all')
+    if (!response || !response.ok) throw new Error((response && response.error) || '取消失败')
+    pending.value = []
+    rememberScope.value = ''
+    window.EDM.emit('notification', {
+      title: '已取消全部待确认',
+      message: `${count} 个下载`
+    })
+  } catch (error) {
+    window.EDM.emit('notification', { title: '取消待确认失败', message: String(error.message || error) })
+    schedulePendingRefresh(0)
+  } finally {
+    clearingAll.value = false
+  }
+}
+
 onMounted(() => {
   offCapture = window.EDM.on('browser_capture', payload => addCapture(payload && payload.capture))
   offDecision = window.EDM.on('browser_decision', payload => {
     if (payload && payload.capture_id) removeCapture(payload.capture_id)
+  })
+  offCleared = window.EDM.on('browser_pending_cleared', payload => {
+    const ids = new Set((payload && payload.capture_ids) || [])
+    pending.value = ids.size
+      ? pending.value.filter(item => !ids.has(item.capture_id))
+      : []
   })
   loadPending().catch(() => {})
   refreshTimer = setInterval(() => {
@@ -154,6 +193,7 @@ onMounted(() => {
 onUnmounted(() => {
   if (offCapture) offCapture()
   if (offDecision) offDecision()
+  if (offCleared) offCleared()
   if (refreshTimer) clearInterval(refreshTimer)
   if (retryTimer) clearTimeout(retryTimer)
 })
@@ -216,12 +256,26 @@ header p { margin: 2px 0 0; font-size: 12px; color: var(--text-dim); }
   border: 1px solid var(--border); border-radius: 8px;
   padding: 0 9px; color: var(--text); background: var(--card);
 }
-footer { display: flex; justify-content: flex-end; gap: 9px; margin-top: 18px; }
+footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 9px; margin-top: 18px; }
 footer button {
-  min-width: 112px; height: 36px; border-radius: 9px;
+  min-width: 112px; height: 44px; border-radius: 9px;
   border: 1px solid var(--border); color: var(--text);
   background: transparent; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  transition: background 120ms ease, border-color 120ms ease, opacity 120ms ease;
 }
 footer button.accept { border: none; color: white; background: var(--primary-grad); }
+footer button.cancel-all {
+  margin-right: auto; min-width: 100px; padding: 0 12px;
+  border-color: transparent; color: var(--text-dim); background: transparent;
+}
+footer button:hover:not(:disabled) { background: var(--hover); }
+footer button.accept:hover:not(:disabled) { background: var(--primary-grad); filter: brightness(.94); }
+footer button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 footer button:disabled { opacity: .55; cursor: default; }
+@media (max-width: 420px) {
+  footer { justify-content: stretch; }
+  footer button.cancel-all { margin-right: 0; }
+  footer button.reject, footer button.accept { flex: 1; min-width: 0; }
+}
 </style>
