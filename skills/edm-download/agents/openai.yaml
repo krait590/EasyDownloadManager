@@ -1,5 +1,6 @@
 interface:
-  display_name: "EDM 下载器（大文件/续传/日志）"
-  short_description: "本机统一下载入口：断点续传、可信度判断、失败日志"
+  display_name: "EDM 下载器（跨 agent）"
+  short_description: "本机统一接管下载、断点续传、哈希校验与失败诊断入口"
+  default_prompt: "Use $edm-download to download this URL with resume, verification, and failure diagnostics."
 policy:
   allow_implicit_invocation: true

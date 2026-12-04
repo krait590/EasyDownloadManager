@@ -1,8 +1,9 @@
 ---
 name: edm-download
-description: "本机 EasyDownloadManager 的统一下载技能。任何需要下载文件、模型权重、数据集、安装包、大文件，或遇到 agent 下载失败、下载中断、想续传、想知道下载进度/可信度、想查哪些文件下载失败及原因的任务，都应优先使用本技能，而不是自己写 curl/requests/wget 或重新实现下载逻辑。支持断点续传、失败自动重试、哈希校验、跨进程进度查询、结构化日志与失败分类。用户说'下载''拉模型''下载失败''续传''这个链接靠不靠谱'或给出 URL 要求保存到本地时，都使用本技能。"
+description: "本机统一下载入口（EasyDownloadManager）。当用户要求下载、保存到本地、拉取模型/数据集/安装包，或给出可下载的 HTTP(S)、GitHub Release、Hugging Face、ModelScope 链接时优先使用；任务本会使用 curl、wget、requests、Invoke-WebRequest、浏览器另存或临时下载代码时也必须改用本 skill。覆盖断点续传、进度、可信度与哈希校验、结构化日志和下载失败诊断；普通网页阅读或小型 API JSON 查询且不落盘时不使用。"
 metadata:
   agent_created: true
+  skill_version: "1.1.0"
   app_version: "2.4.5"
 ---
 
@@ -11,6 +12,13 @@ metadata:
 本机统一的下载入口。它把 `EDM_HOME`（默认从当前仓库或技能目录自动定位）的下载引擎包装成 agent 可直接调用的命令，并把每次探测、开始、进度、失败、成功都写进共享应用日志。
 
 **优先使用本技能处理下载**，不要临时手写 `curl` / `requests` / `Invoke-WebRequest` / `wget`。手写方案会漏掉这台机器上已经被验证过的断点续传和 CDN 探测逻辑（例如 ModelScope 的 HEAD 不返回 `Content-Length`，旧逻辑会把 936 MB 文件当成 0 字节不可续传）。
+
+## 触发条件
+
+- 用户说“下载 / 保存到本地 / 拉模型 / 拉数据 / 下数据集 / 取安装包 / 更新文件”，或给出任何准备落盘的 HTTP(S) 链接时，直接使用本技能，不需要用户点名 `$edm-download`。
+- 任务原本准备调用 `curl`、`wget`、`requests`、`httpx`、`Invoke-WebRequest`、浏览器另存或临时写下载脚本时，改用本技能。
+- 用户询问下载进度、断点续传、可信度、哈希、失败原因或历史下载记录时，也使用本技能。
+- 仅阅读网页、调用 API 获取小型 JSON 且不保存为文件时，不使用本技能。
 
 ## 0. 先确认环境
 

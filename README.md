@@ -41,7 +41,13 @@ EasyDownloadManager 把这些问题一次性解决，并封装成**所有 agent 
 
 ### 1. Agent：安装 `edm-download` skill（推荐）
 
-把仓库里的 `skills/edm-download/` 复制到 `~/.agents/skills/edm-download`（WorkBuddy 可在 `~/.workbuddy/skills` 建同名目录联接）。之后 agent 遇到下载、续传、查失败原因等任务会自动使用这个统一入口。
+在仓库根目录运行一次同步脚本：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\sync_edm_skill.ps1
+```
+
+脚本会把 `skills/edm-download/` 更新到 `~/.agents/skills/edm-download`，并为 Codex、Claude Code、CodeBuddy、WorkBuddy 建立指向同一份技能的目录联接。之后这些 agent 遇到下载、续传、查失败原因等任务会按 skill 描述自动选择统一入口。
 
 ```bash
 python "<SKILL_DIR>/scripts/edm_dl.py" doctor

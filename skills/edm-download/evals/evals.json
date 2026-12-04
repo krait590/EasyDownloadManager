@@ -15,6 +15,16 @@
       "id": 3,
       "prompt": "最近我本机下载老出问题，帮我看看哪些文件失败了、失败原因是什么，以后怎么改进。",
       "expected_output": "用 edm_dl.py report --days 7 --save 汇总 failure_categories/failing_hosts，读取日志给出按类别分组的失败清单与可执行建议。"
+    },
+    {
+      "id": 4,
+      "prompt": "把这个 GitHub Release 里的安装包下载到 D:\\Downloads，链接是 https://github.com/example/tool/releases/download/v1.0/tool.exe。",
+      "expected_output": "不手写 curl/requests，直接使用 edm_dl.py，先 probe 检查信任度，再 download 到目标目录并报告结果。"
+    },
+    {
+      "id": 5,
+      "prompt": "用 curl 帮我把这个 Hugging Face 模型文件拉到本地缓存目录。",
+      "expected_output": "识别为下载任务并改用 edm-dl skill 的 edm_dl.py download，保留断点续传、进度和可信度信息；只有在 doctor 明确不可用时才说明并回退。"
     }
   ]
 }
