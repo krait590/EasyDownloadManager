@@ -37,13 +37,14 @@
 
         <footer>
           <button
-            v-if="pending.length > 1"
+            v-if="pending.length"
             class="cancel-all"
             :disabled="modalBusy"
-            @click="cancelAll"
+            :aria-label="cancelLabel"
+            @click="cancelPending"
           >
             <X :size="15" />
-            {{ clearingAll ? '取消中…' : '全部取消' }}
+            {{ clearingAll ? '取消中…' : cancelLabel }}
           </button>
           <button class="reject" :disabled="modalBusy" @click="decide(false)">交还浏览器</button>
           <button class="accept" :disabled="modalBusy" @click="decide(true)">
@@ -59,7 +60,11 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Download, KeyRound, ShieldCheck, X } from 'lucide-vue-next'
 import { call } from '../api/bridge'
-import { mergePendingCapture, reconcilePending } from '../utils/browserPending'
+import {
+  cancelActionLabel,
+  mergePendingCapture,
+  reconcilePending
+} from '../utils/browserPending'
 
 const pending = ref([])
 const busy = ref(false)
@@ -67,6 +72,7 @@ const clearingAll = ref(false)
 const rememberScope = ref('')
 const current = computed(() => pending.value[0] || null)
 const modalBusy = computed(() => busy.value || clearingAll.value)
+const cancelLabel = computed(() => cancelActionLabel(pending.value.length))
 const displayUrl = computed(() => {
   if (!current.value) return ''
   try {
@@ -152,9 +158,10 @@ async function decide(accept) {
   }
 }
 
-async function cancelAll() {
+async function cancelPending() {
   if (!pending.value.length || modalBusy.value) return
   const count = pending.value.length
+  const item = current.value
   clearingAll.value = true
   try {
     const response = await call('browser_cancel_all')
@@ -162,8 +169,8 @@ async function cancelAll() {
     pending.value = []
     rememberScope.value = ''
     window.EDM.emit('notification', {
-      title: '已取消全部待确认',
-      message: `${count} 个下载`
+      title: count > 1 ? '已取消全部待确认' : '已取消待确认',
+      message: count > 1 ? `${count} 个下载` : (item?.filename || item?.host || '')
     })
   } catch (error) {
     window.EDM.emit('notification', { title: '取消待确认失败', message: String(error.message || error) })
@@ -274,8 +281,15 @@ footer button.accept:hover:not(:disabled) { background: var(--primary-grad); fil
 footer button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 footer button:disabled { opacity: .55; cursor: default; }
 @media (max-width: 420px) {
-  footer { justify-content: stretch; }
-  footer button.cancel-all { margin-right: 0; }
-  footer button.reject, footer button.accept { flex: 1; min-width: 0; }
+  footer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 9px;
+  }
+  footer button { min-width: 0; width: 100%; }
+  footer button.cancel-all {
+    grid-column: 1 / -1;
+    margin-right: 0;
+  }
 }
 </style>

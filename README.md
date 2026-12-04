@@ -6,7 +6,7 @@
 [![CI](https://github.com/krait590/EasyDownloadManager/actions/workflows/ci.yml/badge.svg)](https://github.com/krait590/EasyDownloadManager/actions/workflows/ci.yml)
 ![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D6?logo=windows)
 ![Python](https://img.shields.io/badge/Python-3.13-blue?logo=python)
-![Version](https://img.shields.io/badge/version-2.4.4-orange)
+![Version](https://img.shields.io/badge/version-2.4.5-orange)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
 ---
@@ -79,7 +79,7 @@ py -3 edm_cli.py download <URL> -o <保存目录> --name <文件名> --threads 8
 
 ### 3. 桌面应用
 
-Windows 10/11 x64，Vue + pywebview 界面。运行安装包 `EasyDownloadManager_Setup_2.4.4.exe` 即可，安装不需要管理员权限，升级会保留 `%APPDATA%\EDM` 中的配置、历史、组件和加密空间。
+Windows 10/11 x64，Vue + pywebview 界面。运行安装包 `EasyDownloadManager_Setup_2.4.5.exe` 即可，安装不需要管理员权限，升级会保留 `%APPDATA%\EDM` 中的配置、历史、组件和加密空间。
 
 ## 特色功能
 

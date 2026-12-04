@@ -23,6 +23,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -45,10 +46,32 @@ def _resolve_edm_home() -> Path:
 
 EDM_HOME = _resolve_edm_home()
 APPDATA = Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming")))
-LOG_DIR = APPDATA / "EDM" / "logs"
+LOCALAPPDATA = Path(os.environ.get(
+    "LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
+TEMP_ROOT = Path(tempfile.gettempdir())
+
+
+def _can_write_dir(path: Path) -> bool:
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        probe = path / f".write-test-{os.getpid()}"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+        return True
+    except OSError:
+        return False
+
+
+LOG_DIR = next(
+    (p for p in (APPDATA / "EDM" / "logs", LOCALAPPDATA / "EDM" / "logs",
+                 TEMP_ROOT / "EDM" / "logs") if _can_write_dir(p)),
+    APPDATA / "EDM" / "logs",
+)
 JSONL_LOG = LOG_DIR / "edm-agent.jsonl"
 TEXT_LOG = LOG_DIR / "edm-agent.log"
 DEFAULT_STATE = APPDATA / "EDM" / "cli"
+LOCAL_STATE = LOCALAPPDATA / "EDM" / "cli"
+TEMP_STATE = TEMP_ROOT / "EDM" / "cli"
 
 sys.path.insert(0, str(EDM_HOME))
 
@@ -296,10 +319,32 @@ def assess_result(result: dict, expected_hash: str = "") -> dict:
 
 
 # ---------------------------------------------------------------- 引擎辅助
-def _state_dir(path: str = "") -> Path:
-    p = Path(path).expanduser() if path else DEFAULT_STATE
-    p.mkdir(parents=True, exist_ok=True)
-    return p
+def _db_writable(path: Path) -> bool:
+    if not path.exists():
+        return True
+    try:
+        with path.open("r+b"):
+            return True
+    except OSError:
+        return False
+
+
+def _state_dir(path: str = "", candidates: Optional[list[Path]] = None) -> Path:
+    """Choose a state directory that SQLite can actually write to.
+
+    Agent sandboxes often expose the real %APPDATA%\\EDM as read-only. Falling
+    back to LocalAppData or TEMP keeps one-shot agent downloads usable without
+    touching the desktop app's database.
+    """
+    if path:
+        p = Path(path).expanduser()
+        if not _can_write_dir(p):
+            raise RuntimeError(f"任务状态目录不可写: {p}")
+        return p
+    for p in candidates or [DEFAULT_STATE, LOCAL_STATE, TEMP_STATE]:
+        if _can_write_dir(p) and _db_writable(p / "state.db"):
+            return p
+    raise RuntimeError("没有可写的任务状态目录，请用 --state-dir 指定")
 
 
 def _engine(state: Path, *, internal: bool = False, proxy: str = "") -> DownloadManager:
@@ -458,10 +503,11 @@ def cmd_doctor(args) -> int:
     except OSError as exc:
         add("日志目录可写", False, str(exc))
     add("aria2", bool(shutil.which("aria2c")), shutil.which("aria2c") or "未安装（可用内部引擎）")
-    db = Database(str(DEFAULT_STATE / "state.db"))
     try:
+        state = _state_dir()
+        db = Database(str(state / "state.db"))
         count = len(db.load_tasks())
-        add("任务状态库", True, f"{DEFAULT_STATE / 'state.db'}（{count} 个任务）")
+        add("任务状态库", True, f"{state / 'state.db'}（{count} 个任务）")
     except Exception as exc:
         add("任务状态库", False, str(exc))
     ready = all(c["ok"] for c in checks[:4])

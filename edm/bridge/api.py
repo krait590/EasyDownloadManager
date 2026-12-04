@@ -603,6 +603,11 @@ class BridgeAPI:
         return {"ok": True, "path": str(p)}
 
     @_safe
+    def open_extensions_page(self, browser: str = "edge") -> dict:
+        from ..runtime import open_extensions_page as launch
+        return launch(str(browser or "edge"))
+
+    @_safe
     def pause_all(self) -> dict:
         n = 0
         for tid, t in list(self.engine.tasks.items()):

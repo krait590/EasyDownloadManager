@@ -12,19 +12,49 @@
       <section class="hero card">
         <div class="hero-copy">
           <span class="eyebrow">BROWSER BRIDGE</span>
-          <h2>扩展已固定来源，主程序通过本机命名管道通信</h2>
-          <p>没有本地 HTTP 端口，也没有开放 CORS。浏览器只在确认框出现后取消原下载；EDM 退出或拒绝时自动交还浏览器。</p>
+          <h2>扩展连接后，浏览器下载才会被接管</h2>
+          <p>扩展通过本机命名管道连接；未连接时浏览器下载保持原样。</p>
           <div class="hero-badges">
-            <span :class="['state-pill', bridgeReady ? 'good' : 'warn']">
-              <span class="dot"></span>{{ bridgeReady ? '本机桥接运行中' : '本机桥接未就绪' }}
+            <span :class="['state-pill', extensionState.tone]">
+              <span class="dot"></span>{{ extensionState.label }}
             </span>
-            <span class="id-pill">{{ extensionId }}</span>
+            <span class="id-pill">{{ extensionVersionText }}</span>
           </div>
         </div>
         <div class="hero-side">
           <div class="host-line"><Puzzle :size="15" /><span>Chrome 宿主</span><b :class="status?.host_chrome ? 'ok' : 'bad'">{{ status?.host_chrome ? '已注册' : '未注册' }}</b></div>
           <div class="host-line"><Puzzle :size="15" /><span>Edge 宿主</span><b :class="status?.host_edge ? 'ok' : 'bad'">{{ status?.host_edge ? '已注册' : '未注册' }}</b></div>
-          <div class="host-line"><Cable :size="15" /><span>Native Messaging</span><b class="ok">{{ status?.native_host || 'com.easydownloadmanager.host' }}</b></div>
+          <div class="host-line"><Cable :size="15" /><span>扩展连接</span><b :class="extensionState.tone === 'good' ? 'ok' : 'bad'">{{ extensionState.label }}</b></div>
+          <div class="host-line"><Cable :size="15" /><span>本机桥接</span><b :class="bridgeReady ? 'ok' : 'bad'">{{ bridgeReady ? '运行中' : '未就绪' }}</b></div>
+        </div>
+      </section>
+
+      <section v-if="status && !status.extension_connected" class="card extension-alert">
+        <div class="card-heading large">
+          <Puzzle :size="17" />
+          <span>扩展未连接</span>
+          <span class="mini-state warn">自动接管未生效</span>
+        </div>
+        <p class="extension-hint">打开扩展页并加载 <code>{{ status?.extension_dir || '扩展目录' }}</code>。</p>
+        <div class="card-actions">
+          <button class="small-primary" @click="openExtensions('edge')"><ExternalLink :size="14" /> Edge 扩展页</button>
+          <button class="outline-button" @click="openExtensions('chrome')"><ExternalLink :size="14" /> Chrome 扩展页</button>
+          <button class="outline-button" @click="openExtensionDir"><FolderOpen :size="14" /> 扩展目录</button>
+          <button class="outline-button" :disabled="loading" @click="load(true)"><RefreshCw :size="14" :class="{ spinning: loading }" /> 重新检查</button>
+        </div>
+      </section>
+
+      <section v-else-if="status && extensionState.needsReload" class="card extension-alert">
+        <div class="card-heading large">
+          <Puzzle :size="17" />
+          <span>扩展需要重新加载</span>
+          <span class="mini-state warn">版本 {{ status?.extension_version || '未知' }}</span>
+        </div>
+        <p class="extension-hint">在扩展页点击“重新加载”，加载 <code>{{ status?.extension_dir || '扩展目录' }}</code>。</p>
+        <div class="card-actions">
+          <button class="small-primary" @click="openExtensions('edge')"><ExternalLink :size="14" /> Edge 扩展页</button>
+          <button class="outline-button" @click="openExtensions('chrome')"><ExternalLink :size="14" /> Chrome 扩展页</button>
+          <button class="outline-button" @click="openExtensionDir"><FolderOpen :size="14" /> 扩展目录</button>
         </div>
       </section>
 
@@ -70,7 +100,7 @@
           <ol>
             <li><b>1</b><span>打开 <code>chrome://extensions</code> 或 <code>edge://extensions</code>，启用开发者模式。</span></li>
             <li><b>2</b><span>选择“加载已解压的扩展程序”，指向下面的扩展目录。</span></li>
-            <li><b>3</b><span>确认扩展 ID 为 <code>{{ extensionId }}</code>，点击扩展图标查看连接状态。</span></li>
+            <li><b>3</b><span>确认扩展 ID 为 <code>{{ extensionId }}</code>；重新加载后状态应变为“扩展已连接”。</span></li>
             <li><b>4</b><span>安装器会在当前用户注册 Chrome / Edge 的 Native Messaging 宿主。</span></li>
           </ol>
           <div class="path-panel">
@@ -130,7 +160,7 @@
         <div class="update-grid">
           <div class="update-summary">
             <span>当前版本</span>
-            <strong>{{ updateStatus?.current_version || status?.version || '2.4.4' }}</strong>
+            <strong>{{ updateStatus?.current_version || status?.version || '2.4.5' }}</strong>
             <p v-if="!updateStatus?.public_key_configured" class="warning-box"><KeyRound :size="14" /> 在线更新已锁定：发布构建需注入 Ed25519 公钥。仍可从离线签名包更新。</p>
             <p v-else-if="updateInfo" class="update-found">发现 {{ updateInfo.version }}，安装包 {{ formatBytes(updateInfo.installer?.size) }}。</p>
             <p v-else>只允许升级，不允许降级；安装包必须同时通过签名、大小与 SHA256 校验。</p>
@@ -174,12 +204,13 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import {
-  ArrowUpCircle, Cable, CheckCircle2, Film, FolderOpen, Gauge, KeyRound,
+  ArrowUpCircle, Cable, CheckCircle2, ExternalLink, Film, FolderOpen, Gauge, KeyRound,
   Package, Plus, Puzzle, RefreshCw, Settings2, Trash2, Upload
 } from 'lucide-vue-next'
 import { call } from '../api/bridge'
 import PageHeader from '../components/PageHeader.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
+import { describeExtensionState } from '../utils/browserIntegration'
 
 const status = ref(null)
 const components = ref({})
@@ -204,6 +235,17 @@ let offChanged = null
 
 const extensionId = computed(() => status.value?.extension_id || 'glkfnenjhhebbojbmlilgdelmmndlohn')
 const bridgeReady = computed(() => Boolean(status.value?.pipe_running))
+const extensionState = computed(() => {
+  if (!status.value) {
+    return { label: '检查中…', tone: 'warn', needsReload: false }
+  }
+  return describeExtensionState(status.value)
+})
+const extensionVersionText = computed(() => {
+  if (!status.value?.extension_connected) return extensionId.value
+  const version = String(status.value.extension_version || '').trim()
+  return version ? `扩展 ${version}` : '扩展已连接'
+})
 const siteRuleRows = computed(() => Object.entries(rules.site_rules || {}))
 const typeRuleRows = computed(() => Object.entries(rules.type_rules || {}))
 const progressPercent = computed(() => progress.total > 0 ? Math.min(100, progress.done * 100 / progress.total) : 0)
@@ -251,6 +293,11 @@ async function load(showResult = false) {
 async function openExtensionDir() {
   const response = await call('open_extension_dir')
   if (!response?.ok) showNotice(response?.error || '无法打开扩展目录', true)
+}
+
+async function openExtensions(browser) {
+  const response = await call('open_extensions_page', browser)
+  if (!response?.ok) showNotice(response?.error || '无法打开扩展管理页', true)
 }
 
 async function saveRules(changes) {
@@ -406,6 +453,13 @@ button:disabled { opacity: .55; cursor: default; }
 .spinning { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px; }
+.extension-alert {
+  border-color: rgba(226, 155, 49, .26);
+  background: color-mix(in srgb, #e29b31 6%, var(--card));
+}
+.extension-hint { margin: 10px 0 0; font-size: 11px; line-height: 1.65; color: var(--text-dim); }
+.extension-hint code { word-break: break-all; }
+.extension-alert .card-actions { flex-wrap: wrap; }
 .hero { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 24px; background: linear-gradient(130deg, color-mix(in srgb, var(--primary) 11%, var(--card)), var(--card) 54%); }
 .eyebrow { color: var(--primary); font-size: 10px; font-weight: 700; letter-spacing: 1.4px; }
 .hero h2 { margin: 7px 0 7px; font-size: 19px; line-height: 1.35; }

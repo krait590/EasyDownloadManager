@@ -139,8 +139,10 @@ function mockCall(method, args) {
     case 'browser_status':
       return { ok: true, status: {
         extension_id: 'glkfnenjhhebbojbmlilgdelmmndlohn', pipe_running: true,
-        host_chrome: true, host_edge: true, extension_dir: 'C:/Users/dev/AppData/Roaming/EDM/extension',
-        native_host: 'com.easydownloadmanager.host', version: '2.4.4',
+        host_chrome: true, host_edge: true, extension_dir: 'C:/Example/EDM/extension',
+        native_host: 'com.easydownloadmanager.host', version: '2.4.5',
+        extension_connected: true, extension_version: '2.4.5',
+        extension_browser: 'edge', extension_version_match: true,
         aria2: { available: true, version: '1.37.0', running: false },
         components: {}, rules: { default: 'ask', min_bytes: 1048576, site_rules: {}, type_rules: {} }
       } }
@@ -150,7 +152,7 @@ function mockCall(method, args) {
         ffmpeg: { installed: false, available_version: '8.1.3-24-g92611900bb', size: 170541297, license: 'LGPL-2.1-or-later' }
       }, aria2: { available: true } }
     case 'update_status':
-      return { ok: true, status: { current_version: '2.4.4', public_key_configured: false, installer_ready: false } }
+      return { ok: true, status: { current_version: '2.4.5', public_key_configured: false, installer_ready: false } }
     case 'browser_pending':
       return { ok: true, pending: [] }
     case 'browser_cancel_all':
@@ -199,7 +201,9 @@ function mockCall(method, args) {
       Object.assign(MOCK_CONFIG, { default_threads: 8, max_concurrent: 3, global_speed_limit: 0, per_task_speed_limit: 0 })
       return { ok: true, count: 1 }
     case 'open_extension_dir':
-      return { ok: true, path: 'C:/Users/dev/AppData/Roaming/EDM/extension' }
+      return { ok: true, path: 'C:/Example/EDM/extension' }
+    case 'open_extensions_page':
+      return { ok: true, browser: args[0], url: `${args[0]}://extensions/` }
     case 'link_status':
       return { ok: true, enabled: true, running: true, deviceId: 'mock-pc', name: '我的电脑', port: 42990 }
     case 'link_devices':

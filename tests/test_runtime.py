@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from edm.config import Config
+from edm.config import APP_VERSION, Config
 from edm.database import Database
 from edm.engine import DownloadManager
 from edm.ipc import AppPipeServer, MessageTooLarge, NamedPipeClient, SingleInstanceMutex
@@ -63,3 +63,67 @@ def test_single_instance_mutex_and_pipe_roundtrip():
             engine.shutdown()
     finally:
         first.release()
+
+
+def test_extension_handshake_exposes_real_connection_state():
+    tmp = Path(tempfile.mkdtemp())
+    db = Database(tmp / "runtime.db")
+    cfg = Config(db)
+    engine = DownloadManager(db, cfg)
+    now = [1000.0]
+    runtime = DesktopRuntime(engine, lambda: None, clock=lambda: now[0])
+    try:
+        hello = runtime._dispatch("hello", {
+            "extension_version": APP_VERSION,
+            "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                          "AppleWebKit/537.36 Chrome/158.0.0.0 Safari/537.36 "
+                          "Edg/158.0.0.0",
+        })
+        assert hello["pending_capture_ids"] == []
+        state = runtime.extension_status()
+        assert state["connected"] is True
+        assert state["version"] == APP_VERSION
+        assert state["browser"] == "edge"
+        assert state["version_match"] is True
+
+        runtime.browser.capture({
+            "capture_id": "cap-1",
+            "url": "https://download.test/file.bin",
+            "filename": "file.bin",
+            "size": 5_000_000,
+        })
+        hello = runtime._dispatch("hello", {
+            "extension_version": APP_VERSION,
+            "user_agent": "Mozilla/5.0 Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+        })
+        assert hello["pending_capture_ids"] == ["cap-1"]
+
+        now[0] += 301
+        assert runtime.extension_status()["connected"] is False
+    finally:
+        engine.shutdown()
+
+
+def test_open_extensions_page_launches_the_requested_browser(monkeypatch):
+    from edm import runtime as runtime_mod
+
+    launched = []
+    monkeypatch.setattr(runtime_mod, "_browser_executable",
+                        lambda browser: r"C:\Edge\msedge.exe")
+    monkeypatch.setattr(runtime_mod.subprocess, "Popen",
+                        lambda args, **kwargs: launched.append(args))
+
+    result = runtime_mod.open_extensions_page("edge")
+
+    assert result == {"ok": True, "browser": "edge", "url": "edge://extensions/"}
+    assert launched == [[r"C:\Edge\msedge.exe", "edge://extensions/"]]
+
+
+def test_open_extensions_page_reports_missing_browser(monkeypatch):
+    from edm import runtime as runtime_mod
+
+    monkeypatch.setattr(runtime_mod, "_browser_executable", lambda browser: "")
+    result = runtime_mod.open_extensions_page("chrome")
+
+    assert result["ok"] is False
+    assert "Chrome" in result["error"]

@@ -43,3 +43,9 @@ export function reconcilePending(current, serverPending) {
     return true
   })
 }
+
+export function cancelActionLabel(count) {
+  const total = Number(count || 0)
+  if (total <= 0) return ''
+  return total > 1 ? '全部取消' : '取消'
+}

@@ -3,7 +3,7 @@ name: edm-download
 description: "本机 EasyDownloadManager 的统一下载技能。任何需要下载文件、模型权重、数据集、安装包、大文件，或遇到 agent 下载失败、下载中断、想续传、想知道下载进度/可信度、想查哪些文件下载失败及原因的任务，都应优先使用本技能，而不是自己写 curl/requests/wget 或重新实现下载逻辑。支持断点续传、失败自动重试、哈希校验、跨进程进度查询、结构化日志与失败分类。用户说'下载''拉模型''下载失败''续传''这个链接靠不靠谱'或给出 URL 要求保存到本地时，都使用本技能。"
 metadata:
   agent_created: true
-  app_version: "2.4.4"
+  app_version: "2.4.5"
 ---
 
 # EDM Download
@@ -18,7 +18,7 @@ metadata:
 python "<SKILL_DIR>/scripts/edm_dl.py" doctor
 ```
 
-`<SKILL_DIR>` 是本技能目录。输出是单行 JSON；`ready=true` 即可继续。若 `aria2` 为 false 属正常，内部引擎可用。如果报 `下载器目录` 不存在，设置环境变量 `EDM_HOME` 指向下载器仓库根目录。
+`<SKILL_DIR>` 是本技能目录。输出是单行 JSON；`ready=true` 即可继续。若 `aria2` 为 false 属正常，内部引擎可用。如果报 `下载器目录` 不存在，设置环境变量 `EDM_HOME` 指向下载器仓库根目录。受限进程无法写 `%APPDATA%\EDM\cli` 时，脚本会自动回退到 `%LOCALAPPDATA%\EDM\cli` 或系统 TEMP；`doctor` 会显示实际状态库路径。
 
 ## 1. 标准流程
 

@@ -255,11 +255,20 @@ class BrowserService:
             self._emit("browser_rules_changed", self.rules.public())
         return changed
 
-    def _prune(self):
+    def _prune(self) -> list[str]:
         now = time.time()
-        for key in [k for k, v in self._pending.items()
-                    if now - float(v.get("created_at") or 0) > PENDING_TTL_SECONDS]:
+        expired = [k for k, v in self._pending.items()
+                   if now - float(v.get("created_at") or 0) > PENDING_TTL_SECONDS]
+        for key in expired:
             self._pending.pop(key, None)
+            self._results[key] = {
+                "action": "browser",
+                "capture_id": key,
+                "accepted": False,
+                "fallback_to_browser": True,
+                "reason": "expired",
+                "created_at": now,
+            }
         for key in [k for k, v in self._results.items()
                     if now - float(v.get("created_at") or 0) > RESULT_TTL_SECONDS]:
             self._results.pop(key, None)
@@ -269,9 +278,21 @@ class BrowserService:
         while len(self._results) > MAX_RESULTS:
             oldest = min(self._results, key=lambda k: self._results[k].get("created_at", 0))
             self._results.pop(oldest, None)
+        return expired
+
+    def _prune_expired(self):
+        with self._lock:
+            expired = self._prune()
+        if expired:
+            self._emit("browser_pending_cleared", {
+                "capture_ids": expired,
+                "count": len(expired),
+                "reason": "expired",
+            })
 
     def capture(self, payload: Optional[dict] = None) -> dict:
         data = dict(payload or {})
+        self._prune_expired()
         if not bool(self.engine.config.get("browser_integration_enabled", True)):
             return {"action": "browser", "reason": "integration_disabled"}
         try:
@@ -289,7 +310,6 @@ class BrowserService:
             return {"action": "browser", "reason": "extension_request"}
         identity = _capture_identity(url, filename)
         with self._lock:
-            self._prune()
             if capture_id in self._results:
                 return dict(self._results[capture_id])
             if capture_id in self._pending:
@@ -368,11 +388,11 @@ class BrowserService:
 
     def decide(self, payload: Optional[dict] = None) -> dict:
         data = dict(payload or {})
+        self._prune_expired()
         capture_id = str(data.get("capture_id") or "").strip()
         if not capture_id:
             raise CaptureError("Missing capture_id")
         with self._lock:
-            self._prune()
             if capture_id in self._results:
                 return dict(self._results[capture_id])
             pending = self._pending.get(capture_id)
@@ -402,15 +422,15 @@ class BrowserService:
             return result
 
     def pending(self) -> list[dict]:
+        self._prune_expired()
         with self._lock:
-            self._prune()
             rows = sorted(self._pending.values(), key=lambda x: x.get("created_at", 0), reverse=True)
             return [self._public_pending(x) for x in rows]
 
     def cancel_all(self) -> dict:
         """Discard every confirmation without restarting the captured downloads."""
+        self._prune_expired()
         with self._lock:
-            self._prune()
             capture_ids = list(self._pending)
             now = time.time()
             for capture_id in capture_ids:
@@ -428,8 +448,8 @@ class BrowserService:
         return result
 
     def pending_one(self, capture_id: str) -> Optional[dict]:
+        self._prune_expired()
         with self._lock:
-            self._prune()
             item = self._pending.get(capture_id)
             return self._public_pending(item) if item else None
 

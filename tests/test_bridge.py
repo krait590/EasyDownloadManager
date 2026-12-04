@@ -54,6 +54,18 @@ def test_browser_cancel_all_clears_pending_through_bridge():
     assert api.browser_pending()["pending"] == []
 
 
+def test_open_extensions_page_uses_the_runtime_launcher(monkeypatch):
+    api = _make_api()
+    monkeypatch.setattr(
+        "edm.runtime.open_extensions_page",
+        lambda browser: {"ok": True, "browser": browser, "url": f"{browser}://extensions/"},
+    )
+
+    result = api.open_extensions_page("edge")
+
+    assert result == {"ok": True, "browser": "edge", "url": "edge://extensions/"}
+
+
 def test_config_set_then_get():
     api = _make_api()
     assert api.config_set("default_threads", 4)["ok"] is True

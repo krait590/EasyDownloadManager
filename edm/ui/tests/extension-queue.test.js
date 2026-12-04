@@ -88,3 +88,13 @@ test('an extension request uses the canonical backend capture id', () => {
     'dl-1'
   )
 })
+
+test('heartbeat restores browser-only pending captures when EDM no longer owns them', () => {
+  const pending = {
+    'dl-1': { url: 'https://download.test/one.exe', filename: 'one.exe', createdAt: now },
+    'dl-2': { url: 'https://download.test/two.exe', filename: 'two.exe', createdAt: now }
+  }
+
+  assert.deepEqual(queue.stalePendingIds(pending, ['dl-1']), ['dl-2'])
+  assert.deepEqual(queue.stalePendingIds(pending, ['dl-1', 'dl-2']), [])
+})

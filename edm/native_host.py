@@ -107,10 +107,12 @@ class NativeMessagingHost:
     def _read_native(self) -> Optional[dict]:
         return decode_frame(self.stdin.read, max_bytes=MAX_MESSAGE_BYTES)
 
-    def _connect(self, timeout: float = 12.0):
+    def _connect(self, timeout: float = 12.0, launch: bool = True):
         try:
             command = NamedPipeClient.connect(self.pipe_name, timeout=0.5)
         except IPCError:
+            if not launch:
+                raise IPCError("EDM 未运行")
             _launch_app()
             deadline = time.monotonic() + timeout
             command = None
@@ -156,7 +158,36 @@ class NativeMessagingHost:
         if not validate_origin(self.argv):
             return 2
         try:
-            self._connect()
+            first_message = self._read_native()
+        except EOFError:
+            return 0
+        except MessageTooLarge as exc:
+            try:
+                self.write(response_error("", str(exc), "message_too_large"))
+            except Exception:
+                pass
+            return 0
+        except Exception as exc:
+            try:
+                self.write(response_error("", f"消息格式错误: {exc}"))
+            except Exception:
+                pass
+            return 0
+        try:
+            validate_request(first_message)
+        except ProtocolError as exc:
+            request_id = first_message.get("id", "") if isinstance(first_message, dict) else ""
+            self.write(response_error(request_id if isinstance(request_id, str) else "",
+                                     str(exc), exc.code))
+            return 2
+        payload = first_message.get("payload") if isinstance(first_message, dict) else {}
+        launch = not (
+            isinstance(payload, dict)
+            and first_message.get("type") == "hello"
+            and payload.get("launch_if_missing") is False
+        )
+        try:
+            self._connect(launch=launch)
         except Exception as exc:
             try:
                 self.write({"v": PROTOCOL_VERSION, "event": "host_unavailable",
@@ -164,23 +195,28 @@ class NativeMessagingHost:
             except Exception:
                 pass
             return 2
+        pending_message = first_message
         while not self._fatal.is_set():
-            try:
-                message = self._read_native()
-            except EOFError:
-                break
-            except MessageTooLarge as exc:
+            if pending_message is not None:
+                message = pending_message
+                pending_message = None
+            else:
                 try:
-                    self.write(response_error("", str(exc), "message_too_large"))
-                except Exception:
-                    pass
-                break
-            except Exception as exc:
-                try:
-                    self.write(response_error("", f"消息格式错误: {exc}"))
-                except Exception:
-                    pass
-                break
+                    message = self._read_native()
+                except EOFError:
+                    break
+                except MessageTooLarge as exc:
+                    try:
+                        self.write(response_error("", str(exc), "message_too_large"))
+                    except Exception:
+                        pass
+                    break
+                except Exception as exc:
+                    try:
+                        self.write(response_error("", f"消息格式错误: {exc}"))
+                    except Exception:
+                        pass
+                    break
             try:
                 request = validate_request(message)
             except ProtocolError as exc:

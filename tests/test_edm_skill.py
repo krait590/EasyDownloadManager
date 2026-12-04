@@ -57,3 +57,15 @@ def test_edm_skill_resolves_completed_path_after_restart(tmp_path):
     })
 
     assert summary["path"] == str(output)
+
+
+def test_edm_skill_falls_back_to_a_writable_state_dir(tmp_path):
+    mod = _load_skill_script()
+    blocked = tmp_path / "blocked"
+    blocked.write_text("not a directory", encoding="utf-8")
+    writable = tmp_path / "state"
+
+    selected = mod._state_dir("", candidates=[blocked, writable])
+
+    assert selected == writable
+    assert writable.is_dir()

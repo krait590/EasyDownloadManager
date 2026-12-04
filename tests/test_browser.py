@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from edm.browser import BrowserRules, BrowserService, CaptureError
+from edm.browser import (BrowserRules, BrowserService, CaptureError,
+                         PENDING_TTL_SECONDS)
 from edm.config import Config
 from edm.database import Database
 from edm.engine import DownloadManager
@@ -169,6 +170,29 @@ def test_browser_cancel_all_discards_queue_and_notifies_extension():
     assert set(result["capture_ids"]) == {"dl-1", "dl-2"}
     assert service.pending() == []
     assert cleared == [{"capture_ids": result["capture_ids"], "count": 2}]
+
+
+def test_expired_pending_notifies_extension_for_browser_restore(monkeypatch):
+    engine, service = _service()
+    cleared = []
+    engine.events.on("browser_pending_cleared", cleared.append)
+    now = [1000.0]
+    monkeypatch.setattr("edm.browser.time.time", lambda: now[0])
+
+    service.capture({
+        "capture_id": "dl-old",
+        "url": "https://download.test/old.bin",
+        "filename": "old.bin",
+        "size": 5_000_000,
+    })
+    now[0] += PENDING_TTL_SECONDS + 1
+
+    assert service.pending() == []
+    assert cleared == [{
+        "capture_ids": ["dl-old"],
+        "count": 1,
+        "reason": "expired",
+    }]
 
 
 def test_media_selection_requires_explicit_cookie_and_ffmpeg_for_dash():

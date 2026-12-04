@@ -3,9 +3,11 @@
 // restores a browser download when EDM cannot or does not accept it.
 
 importScripts("download-queue.js");
+importScripts("capture-policy.js");
 importScripts("window-state.js");
 
 const HOST_NAME = "com.easydownloadmanager.host";
+const HEARTBEAT_ALARM = "edm-extension-heartbeat";
 const AUTO_SNIFF_PORT = 8765;
 const reportedSniff = new Set();
 const DEFAULT_MIN_BYTES = 1024 * 1024;
@@ -419,9 +421,18 @@ function handleNativeEvent(message) {
     return;
   }
   if (event === "browser_pending_cleared") {
-    state.pending = EDMDownloadQueue.clearPending(state.pending, payload.capture_ids);
+    const ids = Array.from(payload.capture_ids || []).map(String);
+    const expiredEntries = payload.reason === "expired"
+      ? ids.map((id) => state.pending[id]).filter(Boolean)
+      : [];
+    state.pending = EDMDownloadQueue.clearPending(state.pending, ids);
     updatePendingBadge();
     persistStateNow();
+    if (expiredEntries.length) {
+      restoreEntries(expiredEntries).catch((error) => {
+        console.warn("EDM expired download restore failed", error);
+      });
+    }
     return;
   }
   if (event === "browser_capture") {
@@ -562,6 +573,11 @@ async function restorePending(captureId) {
   const entry = state.pending[key];
   if (!entry) return false;
   delete state.pending[key];
+  return restoreEntry(entry);
+}
+
+async function restoreEntry(entry) {
+  if (!entry) return false;
   state.fallbacks = EDMDownloadQueue.markFallback(state.fallbacks, entry.url);
   await persistStateNow();
   updatePendingBadge();
@@ -575,6 +591,12 @@ async function restorePending(captureId) {
     await persistStateNow();
     console.warn("EDM browser fallback failed", error);
     return false;
+  }
+}
+
+async function restoreEntries(entries) {
+  for (const entry of Array.from(entries || [])) {
+    await restoreEntry(entry);
   }
 }
 
@@ -616,6 +638,7 @@ async function captureBrowserDownload(item) {
   }
   state.fallbacks = fallback.fallbacks;
   if (item.byExtensionId && item.byExtensionId === chrome.runtime.id) return;
+  if (!EDMCapturePolicy.isFreshDownload(item, now())) return;
   if (!(await hasVisibleBrowserWindow())) return;
   const url = String(item.finalUrl || item.url || "");
   if (!isHttp(url)) return;
@@ -737,11 +760,46 @@ async function pageData(tabId) {
 
 async function statusData() {
   try {
-    const hello = await hostRequest("hello", {});
+    const hello = await hostRequest("hello", helloPayload(true));
     return { connected: true, version: String(hello.version || ""), host: String(hello.host || ""), error: "" };
   } catch (error) {
     return { connected: false, version: "", host: HOST_NAME, error: String(error && error.message || error) };
   }
+}
+
+function helloPayload(launchIfMissing = true) {
+  return {
+    extension_version: chrome.runtime.getManifest().version,
+    user_agent: navigator.userAgent,
+    launch_if_missing: Boolean(launchIfMissing)
+  };
+}
+
+function ensureHeartbeat() {
+  try {
+    chrome.alarms.get(HEARTBEAT_ALARM, (alarm) => {
+      if (!alarm) {
+        chrome.alarms.create(HEARTBEAT_ALARM, { periodInMinutes: 1 });
+      }
+    });
+  } catch (error) {
+    console.debug("EDM heartbeat alarm unavailable", error);
+  }
+}
+
+async function syncPendingFromHost() {
+  await storageReady;
+  const hello = await hostRequest("hello", helloPayload(false), 8000);
+  const serverIds = Array.isArray(hello.pending_capture_ids) ? hello.pending_capture_ids : [];
+  const stale = EDMDownloadQueue.stalePendingIds(state.pending, serverIds);
+  const entries = stale.map((id) => state.pending[id]).filter(Boolean);
+  if (entries.length) {
+    state.pending = EDMDownloadQueue.clearPending(state.pending, stale);
+    updatePendingBadge();
+    await persistStateNow();
+    await restoreEntries(entries);
+  }
+  return hello;
 }
 
 async function handleMessage(message, sender) {
@@ -854,8 +912,23 @@ chrome.runtime.onInstalled.addListener(() => {
     chrome.contextMenus.create({ id: "edm-sniff-page", title: "用 EasyDownloadManager 嗅探当前页", contexts: ["page"] });
     chrome.contextMenus.create({ id: "edm-ignore-site", title: "此页不接管下载", contexts: ["page"] });
   });
+  ensureHeartbeat();
+  syncPendingFromHost().catch((error) => console.debug("EDM initial sync skipped", error));
   updatePendingBadge();
 });
+
+chrome.runtime.onStartup.addListener(() => {
+  ensureHeartbeat();
+  syncPendingFromHost().catch((error) => console.debug("EDM startup sync skipped", error));
+});
+
+if (chrome.alarms && chrome.alarms.onAlarm) {
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm && alarm.name === HEARTBEAT_ALARM) {
+      syncPendingFromHost().catch((error) => console.debug("EDM heartbeat skipped", error));
+    }
+  });
+}
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   const id = String(info.menuItemId || "");
@@ -881,3 +954,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 
 nativePort = null;
 updatePendingBadge();
+ensureHeartbeat();
+storageReady.then(() => {
+  syncPendingFromHost().catch((error) => console.debug("EDM worker sync skipped", error));
+});

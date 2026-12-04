@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  cancelActionLabel,
   mergePendingCapture,
   reconcilePending
 } from '../src/utils/browserPending.js'
@@ -52,4 +53,10 @@ test('browser uniquify filename variants collapse to the underlying URL', () => 
     reconcilePending([], server).map(item => item.capture_id),
     ['server-0']
   )
+})
+
+test('a single pending capture still offers a one-click cancel action', () => {
+  assert.equal(cancelActionLabel(0), '')
+  assert.equal(cancelActionLabel(1), '取消')
+  assert.equal(cancelActionLabel(2), '全部取消')
 })

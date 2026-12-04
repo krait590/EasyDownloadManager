@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -16,6 +19,43 @@ from .config import (APP_VERSION, CHROME_EXTENSION_ORIGIN, EXTENSION_ID,
                      NATIVE_HOST_NAME, data_dir, ensure_extension_dir)
 from .ipc import AppPipeServer
 from .native_host import ProtocolError, response_error, response_ok, validate_request
+
+EXTENSION_ONLINE_TTL_SECONDS = 180
+
+
+def _browser_executable(browser: str) -> str:
+    name = str(browser or "").strip().lower()
+    is_edge = name in {"edge", "msedge", "microsoft-edge"}
+    executable = "msedge.exe" if is_edge else "chrome.exe"
+    application = (r"Microsoft\Edge\Application" if is_edge
+                   else r"Google\Chrome\Application")
+    roots = (
+        os.environ.get("ProgramFiles(x86)"),
+        os.environ.get("ProgramFiles"),
+        os.environ.get("LOCALAPPDATA"),
+    )
+    for root in roots:
+        if not root:
+            continue
+        candidate = Path(root) / application / executable
+        if candidate.is_file():
+            return str(candidate)
+    found = shutil.which(executable)
+    return str(found) if found else ""
+
+
+def open_extensions_page(browser: str = "edge") -> dict:
+    name = str(browser or "").strip().lower()
+    target = "edge" if name in {"edge", "msedge", "microsoft-edge"} else "chrome"
+    executable = _browser_executable(target)
+    if not executable:
+        label = "Microsoft Edge" if target == "edge" else "Google Chrome"
+        return {"ok": False, "error": f"未找到 {label}"}
+    url = f"{target}://extensions/"
+    if os.name != "nt":
+        return {"ok": False, "error": "扩展管理页仅支持 Windows"}
+    subprocess.Popen([executable, url], close_fds=True)
+    return {"ok": True, "browser": target, "url": url}
 
 
 def native_host_registered(browser: str) -> bool:
@@ -89,13 +129,19 @@ def _clean_rules(raw: Any) -> dict:
 
 
 class DesktopRuntime:
-    def __init__(self, engine, window_getter: Callable[[], Any], api=None):
+    def __init__(self, engine, window_getter: Callable[[], Any], api=None, clock=None):
         self.engine = engine
         self.window_getter = window_getter
         self.api = api
         self.components: ComponentManager = engine.components
         self.pipe: Optional[AppPipeServer] = None
         self._stop = threading.Event()
+        self._clock = clock or time.monotonic
+        self._extension_seen_at = 0.0
+        self._extension_last_seen = 0.0
+        self._extension_version = ""
+        self._extension_browser = ""
+        self._extension_user_agent = ""
         self.host_registration_error = ""
         self.browser = BrowserService(
             engine, self.components, show_window=self.show_window,
@@ -124,6 +170,34 @@ class DesktopRuntime:
         except Exception:
             return False
 
+    def _record_extension_hello(self, payload: dict):
+        text = payload if isinstance(payload, dict) else {}
+        version = str(text.get("extension_version") or text.get("version") or "").strip()[:40]
+        user_agent = str(text.get("user_agent") or "")[:512]
+        if "Edg/" in user_agent:
+            browser = "edge"
+        elif "Chrome/" in user_agent:
+            browser = "chrome"
+        else:
+            browser = ""
+        self._extension_seen_at = self._clock()
+        self._extension_last_seen = time.time()
+        self._extension_version = version
+        self._extension_browser = browser
+        self._extension_user_agent = user_agent
+
+    def extension_status(self) -> dict:
+        connected = bool(self._extension_seen_at) and (
+            self._clock() - self._extension_seen_at <= EXTENSION_ONLINE_TTL_SECONDS)
+        version = self._extension_version
+        return {
+            "connected": connected,
+            "version": version,
+            "browser": self._extension_browser,
+            "last_seen": self._extension_last_seen if self._extension_seen_at else 0,
+            "version_match": bool(version) and version == APP_VERSION,
+        }
+
     def browser_status(self) -> dict:
         try:
             extension_dir = str(ensure_extension_dir())
@@ -131,6 +205,7 @@ class DesktopRuntime:
             extension_dir = ""
         aria = aria2.health(self.engine.config)
         aria["running"] = bool(self.engine.aria2.proc and self.engine.aria2.proc.poll() is None)
+        extension = self.extension_status()
         return {
             "extension_id": EXTENSION_ID,
             "origin": CHROME_EXTENSION_ORIGIN,
@@ -141,6 +216,11 @@ class DesktopRuntime:
             "host_registration_error": self.host_registration_error,
             "pipe_running": bool(self.pipe and self.pipe.running),
             "integration_enabled": bool(self.engine.config.get("browser_integration_enabled", True)),
+            "extension_connected": extension["connected"],
+            "extension_version": extension["version"],
+            "extension_browser": extension["browser"],
+            "extension_last_seen": extension["last_seen"],
+            "extension_version_match": extension["version_match"],
             "rules": BrowserRules(self.engine.config).public(),
             "pending": len(self.browser.pending()),
             "aria2": aria,
@@ -150,10 +230,15 @@ class DesktopRuntime:
 
     def _dispatch(self, kind: str, payload: dict) -> Any:
         if kind == "hello":
+            self._record_extension_hello(payload)
+            pending_ids = [str(item.get("capture_id")) for item in self.browser.pending()
+                           if item.get("capture_id")]
             return {"app": "EasyDownloadManager", "version": APP_VERSION,
+                    "app_version": APP_VERSION,
                     "host": NATIVE_HOST_NAME, "origin": CHROME_EXTENSION_ORIGIN,
                     "browser_integration": bool(self.engine.config.get("browser_integration_enabled", True)),
-                    "aria2_available": bool(self.engine.aria2.available)}
+                    "aria2_available": bool(self.engine.aria2.available),
+                    "pending_capture_ids": pending_ids}
         if kind == "open_app":
             return {"opened": self.show_window()}
         if kind == "send_to":

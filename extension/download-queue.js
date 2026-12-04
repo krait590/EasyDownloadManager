@@ -114,6 +114,11 @@
     );
   }
 
+  function stalePendingIds(pending, serverCaptureIds) {
+    const owned = new Set(Array.from(serverCaptureIds || []).map(String));
+    return Object.keys(pending || {}).filter((id) => !owned.has(String(id)));
+  }
+
   return {
     PENDING_TTL_MS,
     FALLBACK_TTL_MS,
@@ -125,6 +130,7 @@
     clearPending,
     markFallback,
     claimFallback,
-    canonicalCaptureId
+    canonicalCaptureId,
+    stalePendingIds
   };
 });
