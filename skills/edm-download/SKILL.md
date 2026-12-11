@@ -26,7 +26,7 @@ metadata:
 python "<SKILL_DIR>/scripts/edm_dl.py" doctor
 ```
 
-`<SKILL_DIR>` 是本技能目录。输出是单行 JSON；`ready=true` 即可继续。若 `aria2` 为 false 属正常，内部引擎可用。如果报 `下载器目录` 不存在，设置环境变量 `EDM_HOME` 指向下载器仓库根目录。受限进程无法写 `%APPDATA%\EDM\cli` 时，脚本会自动回退到 `%LOCALAPPDATA%\EDM\cli` 或系统 TEMP；`doctor` 会显示实际状态库路径。
+`<SKILL_DIR>` 是本技能目录。同步脚本会在 `SKILL.md` 旁写入 `edm_home.txt`，脚本优先读取它，再从任意当前目录工作；`EDM_HOME` 仍可覆盖该锚点。输出是单行 JSON；`ready=true` 即可继续。若 `aria2` 为 false 属正常，内部引擎可用。受限进程无法写 `%APPDATA%\EDM\cli` 时，脚本会自动回退到 `%LOCALAPPDATA%\EDM\cli` 或系统 TEMP；`doctor` 会显示实际状态库路径。
 
 ## 1. 标准流程
 

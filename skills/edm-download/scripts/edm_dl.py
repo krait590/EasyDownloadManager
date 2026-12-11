@@ -30,21 +30,57 @@ from pathlib import Path
 from typing import Any, Optional
 
 # ---------------------------------------------------------------- 路径与环境
-def _resolve_edm_home() -> Path:
+SKILL_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _resolve_edm_home(skill_root: Optional[Path] = None) -> Path:
+    """Resolve the EDM source root without relying on the caller's cwd.
+
+    Installed skills live under .agents/skills, so walking a fixed number of
+    parents only works for a repository checkout. The synchronizer writes an
+    edm_home.txt anchor next to SKILL.md; that anchor is the stable default for
+    every agent client and every working directory.
+    """
+    root = Path(skill_root or SKILL_ROOT).expanduser().resolve()
     configured = str(os.environ.get("EDM_HOME") or "").strip()
-    candidates = [Path(configured)] if configured else []
-    candidates.extend([
-        Path.cwd(),
-        Path(__file__).resolve().parents[3],
-    ])
-    for candidate in candidates:
-        resolved = candidate.expanduser().resolve()
+    anchor = root / "edm_home.txt"
+    candidates: list[tuple[str, Path]] = []
+    if configured:
+        candidates.append(("EDM_HOME", Path(configured)))
+    if anchor.is_file():
+        try:
+            anchor_text = anchor.read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            raise RuntimeError(f"无法读取 EDM 安装锚点 {anchor}: {exc}") from exc
+        if anchor_text:
+            candidates.append((str(anchor), Path(anchor_text)))
+    # Repo checkout fallback: <repo>/skills/edm-download/scripts/edm_dl.py.
+    candidates.append(("仓库布局", root.parent.parent))
+    candidates.append(("当前目录", Path.cwd()))
+
+    for label, candidate in candidates:
+        try:
+            resolved = candidate.expanduser().resolve()
+        except OSError:
+            continue
         if (resolved / "edm" / "engine.py").is_file():
             return resolved
-    return Path(configured).expanduser() if configured else Path.cwd().resolve()
+
+    attempted = "；".join(f"{label}={candidate}" for label, candidate in candidates)
+    raise RuntimeError(
+        "未找到 EasyDownloadManager 源码目录。请先运行 "
+        "scripts/sync_edm_skill.ps1 写入安装锚点，或设置 EDM_HOME。"
+        f" 已检查：{attempted}"
+    )
 
 
-EDM_HOME = _resolve_edm_home()
+_BOOTSTRAP_ERROR = ""
+try:
+    EDM_HOME = _resolve_edm_home()
+except Exception as exc:
+    EDM_HOME = Path.cwd().resolve()
+    _BOOTSTRAP_ERROR = str(exc)
+
 APPDATA = Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming")))
 LOCALAPPDATA = Path(os.environ.get(
     "LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
@@ -73,24 +109,28 @@ DEFAULT_STATE = APPDATA / "EDM" / "cli"
 LOCAL_STATE = LOCALAPPDATA / "EDM" / "cli"
 TEMP_STATE = TEMP_ROOT / "EDM" / "cli"
 
-sys.path.insert(0, str(EDM_HOME))
-
-# 某些本机 Python 缺少下载器的可选依赖；自动切换到已验证可用的解释器。
-if os.environ.get("EDM_SKILL_REEXEC") != "1":
+_IMPORT_ERROR = ""
+Config = Database = DownloadManager = probe_download = DownloadTask = None
+if not _BOOTSTRAP_ERROR:
+    sys.path.insert(0, str(EDM_HOME))
+    # 某些本机 Python 缺少下载器的可选依赖；自动切换到已验证可用的解释器。
+    if os.environ.get("EDM_SKILL_REEXEC") != "1":
+        try:
+            import edm.engine  # noqa: F401
+        except Exception:
+            for cand in (r"C:\Python314\python.exe",):
+                exe = Path(cand)
+                if exe.exists() and Path(sys.executable).resolve() != exe.resolve():
+                    os.environ["EDM_SKILL_REEXEC"] = "1"
+                    os.execv(str(exe), [str(exe), str(Path(__file__).resolve())] + sys.argv[1:])
     try:
-        import edm.engine  # noqa: F401
-    except Exception:
-        for cand in (r"C:\Python314\python.exe",):
-            exe = Path(cand)
-            if exe.exists() and Path(sys.executable).resolve() != exe.resolve():
-                os.environ["EDM_SKILL_REEXEC"] = "1"
-                os.execv(str(exe), [str(exe), str(Path(__file__).resolve())] + sys.argv[1:])
-
-from edm.config import Config  # noqa: E402
-from edm.database import Database  # noqa: E402
-from edm.engine import DownloadManager  # noqa: E402
-from edm.httpclient import probe_download  # noqa: E402
-from edm.models import DownloadTask  # noqa: E402
+        from edm.config import Config  # noqa: E402
+        from edm.database import Database  # noqa: E402
+        from edm.engine import DownloadManager  # noqa: E402
+        from edm.httpclient import probe_download  # noqa: E402
+        from edm.models import DownloadTask  # noqa: E402
+    except Exception as exc:
+        _IMPORT_ERROR = f"无法加载下载器模块: {type(exc).__name__}: {exc}"
 
 _REAL_STDOUT = sys.stdout
 _TERMINAL = ("completed", "failed", "cancelled")
@@ -491,7 +531,7 @@ def cmd_doctor(args) -> int:
     def add(name: str, ok: bool, detail: str) -> None:
         checks.append({"item": name, "ok": bool(ok), "detail": detail})
 
-    add("下载器目录", EDM_HOME.exists(), str(EDM_HOME))
+    add("下载器目录", (EDM_HOME / "edm" / "engine.py").is_file(), str(EDM_HOME))
     add("CLI 入口", (EDM_HOME / "edm_cli.py").exists(), str(EDM_HOME / "edm_cli.py"))
     add("Python 版本", sys.version_info >= (3, 9), sys.version.split()[0])
     try:
@@ -511,7 +551,7 @@ def cmd_doctor(args) -> int:
     except Exception as exc:
         add("任务状态库", False, str(exc))
     ready = all(c["ok"] for c in checks[:4])
-    _emit({"ok": ready, "ready": ready, "checks": checks,
+    _emit({"ok": ready, "ready": ready, "checks": checks, "edm_home": str(EDM_HOME),
            "log_jsonl": str(JSONL_LOG), "log_text": str(TEXT_LOG)})
     return 0 if ready else 1
 
@@ -906,6 +946,16 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[list[str]] = None) -> int:
     sys.stdout = _StderrProxy()
+    if _BOOTSTRAP_ERROR:
+        _emit({"ok": False, "error": _BOOTSTRAP_ERROR,
+               "error_category": "edm_home_missing",
+               "edm_home": str(EDM_HOME)})
+        return 1
+    if _IMPORT_ERROR:
+        _emit({"ok": False, "error": _IMPORT_ERROR,
+               "error_category": "edm_import_failed",
+               "edm_home": str(EDM_HOME)})
+        return 1
     args = build_parser().parse_args(argv)
     try:
         return int(args.func(args) or 0)

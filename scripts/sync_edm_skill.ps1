@@ -81,6 +81,16 @@ if (-not [StringComparer]::OrdinalIgnoreCase.Equals($source, $canonical)) {
     Copy-SkillTree -Source $source -Destination $canonical
 }
 
+$projectRoot = (Resolve-Path -LiteralPath (Join-Path $source "..\..")).ProviderPath
+if (-not (Test-Path -LiteralPath (Join-Path $projectRoot "edm\engine.py"))) {
+    throw "EDM source root was not found from skill source: $source"
+}
+[IO.File]::WriteAllText(
+    (Join-Path $canonical "edm_home.txt"),
+    $projectRoot + "`n",
+    [Text.UTF8Encoding]::new($false)
+)
+
 $agentRoots = [ordered]@{
     codex = Join-Path $UserHome ".codex"
     claude = Join-Path $UserHome ".claude"
@@ -131,6 +141,7 @@ $result = [ordered]@{
     ok = $true
     source = $source
     canonical = $canonical
+    edm_home = $projectRoot
     skill_sha256 = $hash
     agents = $installed
 }

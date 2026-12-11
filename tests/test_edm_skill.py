@@ -1,5 +1,10 @@
 # -*- coding: utf-8 -*-
 import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 
@@ -69,3 +74,46 @@ def test_edm_skill_falls_back_to_a_writable_state_dir(tmp_path):
 
     assert selected == writable
     assert writable.is_dir()
+
+
+def test_edm_skill_uses_installed_home_anchor_from_any_cwd(tmp_path, monkeypatch):
+    mod = _load_skill_script()
+    skill = tmp_path / "skill"
+    (skill / "scripts").mkdir(parents=True)
+    home = tmp_path / "EDM"
+    (home / "edm").mkdir(parents=True)
+    (home / "edm" / "engine.py").write_text("", encoding="utf-8")
+    (skill / "edm_home.txt").write_text(str(home), encoding="utf-8")
+    other = tmp_path / "other"
+    other.mkdir()
+    monkeypatch.chdir(other)
+    monkeypatch.delenv("EDM_HOME", raising=False)
+
+    assert mod._resolve_edm_home(skill) == home.resolve()
+
+
+def test_edm_skill_reports_missing_home_before_import(tmp_path):
+    installed = tmp_path / "installed" / "edm-download"
+    scripts = installed / "scripts"
+    scripts.mkdir(parents=True)
+    shutil.copy2(SKILL_SCRIPT, scripts / "edm_dl.py")
+    work = tmp_path / "work"
+    work.mkdir()
+    env = dict(os.environ)
+    env.pop("EDM_HOME", None)
+    env["EDM_SKILL_REEXEC"] = "1"
+
+    result = subprocess.run(
+        [sys.executable, str(scripts / "edm_dl.py"), "doctor"],
+        cwd=work,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+
+    assert result.returncode == 1
+    payload = json.loads(result.stdout.strip())
+    assert payload["ok"] is False
+    assert payload["error_category"] == "edm_home_missing"
+    assert "sync_edm_skill.ps1" in payload["error"]
