@@ -198,6 +198,8 @@ class BridgeAPI:
         if not urls:
             urls = [opts.get("url") or ""]
         created: List[str] = []
+        public_created: List[str] = []
+        public_names: List[str] = []
         from ..resolvers import resolve_url
         for u in urls:
             u = resolve_url((u or "").strip())
@@ -236,9 +238,23 @@ class BridgeAPI:
                 task.filename = _guess_filename(u)
             if not task.save_path:
                 task.save_path = self.engine.save_dir_for(task.filename or "")
-            created.append(self.engine.add_task(task, paused=paused))
+            task_id = self.engine.add_task(task, paused=paused)
+            created.append(task_id)
+            row = self.engine.get_task(task_id) or {}
+            if not (row.get("to_vault") or row.get("stealth")):
+                public_created.append(task_id)
+                public_names.append(str(row.get("filename") or task.filename or ""))
         if not created:
             return {"ok": False, "error": "缺少 URL"}
+        if public_created:
+            self.engine.events.emit("download_started", {
+                "id": public_created[0],
+                "ids": public_created,
+                "count": len(public_created),
+                "filename": public_names[0] if public_names else "",
+                "source": "manual",
+                "paused": paused,
+            })
         return {"ok": True, "id": created[0], "ids": created, "count": len(created)}
 
     @_safe
@@ -1150,6 +1166,8 @@ class BridgeAPI:
         bus.on("stats_updated", lambda data: self._push("stats_updated", dict(data or {})))
         bus.on("notification",
                lambda title, msg="": self._push("notification", {"title": title, "message": msg}))
+        bus.on("download_started",
+               lambda data: self._push("download_started", dict(data or {})))
         bus.on("error_recorded", lambda data: self._push("error_recorded", dict(data or {})))
         bus.on("vault_changed", lambda: self._push("vault_changed", {}))
         bus.on("config_changed", lambda: self._push("config_changed", {}))

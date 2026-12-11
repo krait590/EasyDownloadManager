@@ -67,6 +67,8 @@ def test_browser_threshold_rules_and_wildcards():
 
 def test_browser_decision_is_idempotent_and_sanitized():
     engine, service = _service()
+    started = []
+    engine.events.on("download_started", started.append)
     result = service.capture({
         "capture_id": "cap-1", "url": "https://x.test/file.zip", "page_url": "https://x.test/",
         "filename": "../../bad/name.zip", "size": 5000000,
@@ -86,6 +88,9 @@ def test_browser_decision_is_idempotent_and_sanitized():
     assert task["cookie"] == "session=secret"
     assert task["extra"]["request_headers"] == {"Authorization": "token"}
     assert service.pending() == []
+    assert started[0]["id"] == accepted["id"]
+    assert started[0]["filename"].endswith("name.zip")
+    assert started[0]["source"] == "browser"
 
 
 def test_browser_reject_remember_and_invalid_url():

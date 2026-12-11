@@ -142,11 +142,11 @@ def test_aria2_rpc_crash_recovery():
         server.server_close()
 
 
-def test_aria2_options_cover_seed_selection_and_limits():
+def test_aria2_options_cover_seed_selection_and_limits(tmp_path):
     class Cfg:
         def get(self, key, default=None):
             return {"per_task_speed_limit": 0, "proxy": "", "proxy_user": "", "proxy_pass": ""}.get(key, default)
-    task = {"save_path": "/tmp", "filename": "x.bin", "threads": 8, "speed_limit": 128,
+    task = {"save_path": str(tmp_path), "filename": "x.bin", "threads": 8, "speed_limit": 128,
             "extra": {"select_file": "1,3"}, "proxy": ""}
     options = _aria_options(task, Cfg())
     assert options["seed-time"] == "0"

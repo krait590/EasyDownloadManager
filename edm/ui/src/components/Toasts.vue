@@ -1,5 +1,5 @@
 <template>
-  <div class="fixed top-4 right-4 z-50 flex flex-col gap-2" style="width: 320px">
+  <div class="fixed top-4 right-4 z-50 flex flex-col gap-2" style="width: 360px; max-width: calc(100vw - 32px)">
     <TransitionGroup name="toast-slide">
       <div
         v-for="t in toasts"
@@ -15,7 +15,12 @@
         </div>
         <!-- 普通通知 -->
         <div v-else class="flex items-start gap-2">
-          <Bell :size="15" style="color: var(--primary); margin-top: 2px; flex-shrink: 0" />
+          <Download
+            v-if="t.kind === 'started'"
+            :size="15"
+            style="color: var(--success); margin-top: 2px; flex-shrink: 0"
+          />
+          <Bell v-else :size="15" style="color: var(--primary); margin-top: 2px; flex-shrink: 0" />
           <div class="min-w-0 flex-1">
             <div class="font-medium" style="font-size: 13px">{{ t.title }}</div>
             <div v-if="t.message" style="font-size: 12px; color: var(--text-dim)">{{ t.message }}</div>
@@ -28,7 +33,7 @@
 
 <script setup>
 import { ref, onMounted, onUnmounted } from 'vue'
-import { Bell } from 'lucide-vue-next'
+import { Bell, Download } from 'lucide-vue-next'
 
 const toasts = ref([])
 let seq = 0
@@ -52,7 +57,7 @@ onMounted(() => {
     const id = ++seq
     toasts.value.push({ id, kind: p.kind || '', title: p.title || '通知', message: p.message || '', onUndo: p.onUndo })
     if (toasts.value.length > 3) toasts.value.splice(0, toasts.value.length - 3)
-    setTimeout(() => removeToast(id), 4000)
+    setTimeout(() => removeToast(id), p.kind === 'started' ? 5000 : 4000)
   })
   // 1.2s 窗口内的重复保存：仅替换最近一条「已保存」的撤销回调，不弹新提示
   offUndo = window.EDM.on('saved_undo_replace', (payload) => {
@@ -73,10 +78,10 @@ onUnmounted(() => {
 
 <style scoped>
 .toast-slide-enter-active {
-  transition: all .25s ease;
+  transition: opacity .2s ease, transform .2s ease;
 }
 .toast-slide-leave-active {
-  transition: all .2s ease;
+  transition: opacity .16s ease, transform .16s ease;
 }
 .toast-slide-enter-from {
   opacity: 0;
@@ -84,6 +89,7 @@ onUnmounted(() => {
 }
 .toast-slide-leave-to {
   opacity: 0;
+  transform: translateX(12px);
 }
 .undo-btn {
   padding: 2px 8px;
@@ -95,4 +101,10 @@ onUnmounted(() => {
   cursor: pointer;
 }
 .undo-btn:hover { border-color: var(--primary); }
+@media (prefers-reduced-motion: reduce) {
+  .toast-slide-enter-from,
+  .toast-slide-leave-to {
+    transform: none;
+  }
+}
 </style>

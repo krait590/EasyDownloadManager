@@ -54,6 +54,12 @@
     return reconcilePending(next, at);
   }
 
+  function settlePendingRestore(raw, captureId, restored) {
+    const next = { ...(raw || {}) };
+    if (restored) delete next[String(captureId || "")];
+    return next;
+  }
+
   function markFallback(raw, url, at = Date.now(), ttlMs = FALLBACK_TTL_MS) {
     const result = {};
     for (const [key, value] of Object.entries(raw || {})) {
@@ -128,6 +134,7 @@
     captureKey,
     reconcilePending,
     clearPending,
+    settlePendingRestore,
     markFallback,
     claimFallback,
     canonicalCaptureId,

@@ -26,14 +26,15 @@ if ($result.Trim() -ne "SELFTEST OK") { throw "Frozen selftest: $result" }
 
 $isccCandidates = @(
     "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
-    "C:\Program Files\Inno Setup 6\ISCC.exe"
+    "C:\Program Files\Inno Setup 6\ISCC.exe",
+    (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe")
 )
 $iscc = $isccCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 if (-not $iscc) { throw "Inno Setup 6 was not found" }
 & $iscc (Join-Path $root "installer.iss")
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed" }
 
-$setup = Join-Path $root "installer\EasyDownloadManager_Setup_2.4.5.exe"
+$setup = Join-Path $root "installer\EasyDownloadManager_Setup_2.4.6.exe"
 if (-not (Test-Path -LiteralPath $setup)) { throw "Setup output was not produced" }
 $size = (Get-Item -LiteralPath $setup).Length
 if ($size -gt 50000000) {

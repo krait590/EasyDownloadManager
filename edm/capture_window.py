@@ -6,6 +6,14 @@ import threading
 from typing import Any, Callable, Optional
 
 
+def format_download_started(payload: dict | None = None) -> tuple[str, str]:
+    data = dict(payload or {})
+    count = max(1, int(data.get("count") or 1))
+    filename = str(data.get("filename") or "").strip()
+    title = "已加入下载队列" if data.get("paused") else "下载已开始"
+    return title, f"{count} 个文件" if count > 1 else filename
+
+
 class CaptureWindowAPI:
     def __init__(self, service, on_finish: Optional[Callable[[str], Any]] = None,
                  initial_capture_id: str = ""):
@@ -57,26 +65,35 @@ class CaptureWindowAPI:
         return self._finish("completed")
 
     def capture_close(self) -> dict:
-        return self.dismiss_pending()
+        return self._dismiss_pending("dismissed")
+
+    def capture_abort(self) -> dict:
+        return self._dismiss_pending("dismissed")
 
     def dismiss_pending(self) -> dict:
+        return self._dismiss_pending("dismissed")
+
+    def _dismiss_pending(self, reason: str) -> dict:
         if self._finished:
             return {"ok": True, "already_finished": True}
         try:
-            pending = self.service.pending()
+            if hasattr(self.service, "return_all_pending"):
+                result = self.service.return_all_pending()
+                count = int(result.get("count") or 0)
+            else:
+                pending = self.service.pending()
+                count = 0
+                for item in pending:
+                    capture_id = str((item or {}).get("capture_id") or "")
+                    if not capture_id:
+                        continue
+                    self.service.decide({"capture_id": capture_id, "accept": False})
+                    count += 1
+                if self.service.pending():
+                    return {"ok": False, "error": "仍有新的待确认下载，请重试关闭"}
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
-        count = 0
-        for item in pending:
-            capture_id = str((item or {}).get("capture_id") or "")
-            if not capture_id:
-                continue
-            try:
-                self.service.decide({"capture_id": capture_id, "accept": False})
-                count += 1
-            except Exception:
-                continue
-        self._finish("dismissed")
+        self._finish(reason)
         return {"ok": True, "count": count}
 
     def _finish(self, reason: str) -> dict:
@@ -101,6 +118,11 @@ class CaptureWindowController:
         self._window = None
         self._api: Optional[CaptureWindowAPI] = None
         self._lock = threading.RLock()
+
+    @property
+    def has_window(self) -> bool:
+        with self._lock:
+            return self._window is not None
 
     def show_capture(self, capture: dict) -> bool:
         item = dict(capture or {})
@@ -164,3 +186,9 @@ class CaptureWindowController:
                 window.destroy()
             except Exception:
                 pass
+        try:
+            pending = self.service.pending()
+            if pending:
+                self.show_capture(pending[0])
+        except Exception:
+            pass

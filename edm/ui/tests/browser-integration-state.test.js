@@ -6,7 +6,7 @@ test('integration page distinguishes a registered host from a connected extensio
   const disconnected = describeExtensionState({
     host_edge: true,
     extension_connected: false,
-    version: '2.4.5'
+    version: '2.4.6'
   })
   assert.equal(disconnected.label, '扩展未连接')
   assert.equal(disconnected.tone, 'warn')
@@ -15,8 +15,8 @@ test('integration page distinguishes a registered host from a connected extensio
   const connected = describeExtensionState({
     host_edge: true,
     extension_connected: true,
-    extension_version: '2.4.5',
-    version: '2.4.5'
+    extension_version: '2.4.6',
+    version: '2.4.6'
   })
   assert.equal(connected.label, '扩展已连接')
   assert.equal(connected.tone, 'good')
@@ -27,7 +27,7 @@ test('an outdated extension is connected but needs a reload', () => {
   const state = describeExtensionState({
     extension_connected: true,
     extension_version: '2.4.4',
-    version: '2.4.5'
+    version: '2.4.6'
   })
 
   assert.equal(state.label, '扩展版本过旧')

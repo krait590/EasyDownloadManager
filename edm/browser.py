@@ -395,7 +395,17 @@ class BrowserService:
         )
         if bool(data.get("to_vault")):
             task.engine = "internal"
-        return self.engine.add_task(task)
+        task_id = self.engine.add_task(task)
+        row = self.engine.get_task(task_id) or {}
+        if not (row.get("to_vault") or row.get("stealth")):
+            self._emit("download_started", {
+                "id": task_id,
+                "ids": [task_id],
+                "count": 1,
+                "filename": row.get("filename") or filename,
+                "source": "browser",
+            })
+        return task_id
 
     def decide(self, payload: Optional[dict] = None) -> dict:
         data = dict(payload or {})
@@ -437,6 +447,26 @@ class BrowserService:
         with self._lock:
             rows = sorted(self._pending.values(), key=lambda x: x.get("created_at", 0), reverse=True)
             return [self._public_pending(x) for x in rows]
+
+    def return_all_pending(self) -> dict:
+        """Atomically hand every pending capture back to the browser."""
+        self._prune_expired()
+        with self._lock:
+            capture_ids = list(self._pending)
+            now = time.time()
+            for capture_id in capture_ids:
+                self._results[capture_id] = {
+                    "action": "browser",
+                    "capture_id": capture_id,
+                    "accepted": False,
+                    "fallback_to_browser": True,
+                    "reason": "window_dismissed",
+                    "created_at": now,
+                }
+            self._pending.clear()
+        for capture_id in capture_ids:
+            self._emit("browser_decision", {"capture_id": capture_id, "action": "browser"})
+        return {"capture_ids": capture_ids, "count": len(capture_ids)}
 
     def cancel_all(self) -> dict:
         """Discard every confirmation without restarting the captured downloads."""
@@ -533,5 +563,15 @@ class BrowserService:
             },
         )
         task.task_type = task_type
-        return {"ok": True, "id": self.engine.add_task(task), "task_type": task_type,
+        task_id = self.engine.add_task(task)
+        row = self.engine.get_task(task_id) or {}
+        if not (row.get("to_vault") or row.get("stealth")):
+            self._emit("download_started", {
+                "id": task_id,
+                "ids": [task_id],
+                "count": 1,
+                "filename": row.get("filename") or filename,
+                "source": "browser",
+            })
+        return {"ok": True, "id": task_id, "task_type": task_type,
                 "filename": filename, "subtitles": bool(subtitles)}

@@ -572,8 +572,11 @@ async function restorePending(captureId) {
   const key = String(captureId || "");
   const entry = state.pending[key];
   if (!entry) return false;
-  delete state.pending[key];
-  return restoreEntry(entry);
+  const restored = await restoreEntry(entry);
+  state.pending = EDMDownloadQueue.settlePendingRestore(state.pending, key, restored);
+  updatePendingBadge();
+  await persistStateNow();
+  return restored;
 }
 
 async function restoreEntry(entry) {

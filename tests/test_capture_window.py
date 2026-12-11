@@ -143,6 +143,54 @@ def test_capture_window_close_hands_pending_back_to_browser():
     assert service.pending() == []
 
 
+def test_capture_window_abort_hands_pending_back_to_browser():
+    from edm.capture_window import CaptureWindowAPI
+
+    engine, service = _service()
+    _capture(service)
+    api = CaptureWindowAPI(service)
+
+    result = api.capture_abort()
+
+    assert result["ok"] is True
+    assert service.pending() == []
+
+
+def test_capture_window_all_scope_direction_applies_to_the_next_download():
+    from edm.capture_window import CaptureWindowAPI
+
+    engine, service = _service()
+    _capture(service, "cap-1")
+    api = CaptureWindowAPI(service)
+    api.capture_decide({
+        "capture_id": "cap-1",
+        "accept": True,
+        "remember_scope": "all",
+    })
+
+    next_capture = service.capture({
+        "capture_id": "cap-next",
+        "url": "https://another.test/next.iso",
+        "page_url": "https://another.test/",
+        "filename": "next.iso",
+        "size": 5_000_000,
+    })
+
+    assert next_capture["action"] == "accepted"
+    assert next_capture["rule"]["mode"] == "edm"
+
+
+def test_download_started_notification_groups_batch_and_paused_state():
+    from edm.capture_window import format_download_started
+
+    assert format_download_started({"count": 1, "filename": "model.pt"}) == (
+        "下载已开始", "model.pt")
+    assert format_download_started({"count": 4, "filename": "first.zip"}) == (
+        "下载已开始", "4 个文件")
+    assert format_download_started({"count": 1, "filename": "later.iso", "paused": True}) == (
+        "已加入下载队列", "later.iso")
+
+
 class _ClosedEvent:
     def __init__(self):
         self.handlers = []
@@ -218,3 +266,27 @@ def test_capture_controller_closing_window_returns_pending_to_browser():
 
     assert service.pending() == []
     assert decisions[0]["action"] == "browser"
+
+
+def test_capture_controller_reopens_for_a_download_that_arrives_during_success():
+    from edm.capture_window import CaptureWindowController
+
+    engine, service = _service()
+    first = _capture(service, "cap-1")
+    created = []
+
+    def factory(api, capture):
+        window = _FakeWindow()
+        created.append((api, capture, window))
+        return window
+
+    controller = CaptureWindowController(service, factory)
+    assert controller.show_capture(first["capture"]) is True
+    first_api = created[0][0]
+    first_api.capture_decide({"capture_id": "cap-1", "accept": True})
+
+    _capture(service, "cap-2", "https://x.test/late.iso")
+    first_api.capture_finish()
+
+    assert len(created) == 2
+    assert created[1][1]["capture_id"] == "cap-2"

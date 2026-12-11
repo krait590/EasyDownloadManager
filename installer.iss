@@ -1,6 +1,6 @@
 ; EasyDownloadManager 2.4 installer (Inno Setup 6)
 #define AppName "EasyDownloadManager"
-#define AppVersion "2.4.5"
+#define AppVersion "2.4.6"
 #define AppPublisher "EDM"
 #define NativeHostName "com.easydownloadmanager.host"
 #define ExtensionOrigin "chrome-extension://glkfnenjhhebbojbmlilgdelmmndlohn/"

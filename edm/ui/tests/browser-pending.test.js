@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   cancelActionLabel,
+  captureDecisionNotice,
   mergePendingCapture,
   reconcilePending
 } from '../src/utils/browserPending.js'
@@ -59,4 +60,14 @@ test('the mass return action only appears when more than one capture is pending'
   assert.equal(cancelActionLabel(0), '')
   assert.equal(cancelActionLabel(1), '')
   assert.equal(cancelActionLabel(2), '全部交还')
+})
+
+test('accepting a capture does not add a second takeover notice', () => {
+  const item = { filename: 'archive.zip', host: 'download.test' }
+
+  assert.equal(captureDecisionNotice(true, item), null)
+  assert.deepEqual(captureDecisionNotice(false, item), {
+    title: '已交还浏览器',
+    message: 'archive.zip'
+  })
 })

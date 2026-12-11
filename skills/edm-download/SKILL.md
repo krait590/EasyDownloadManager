@@ -3,8 +3,8 @@ name: edm-download
 description: "本机统一下载入口（EasyDownloadManager）。当用户要求下载、保存到本地、拉取模型/数据集/安装包，或给出可下载的 HTTP(S)、GitHub Release、Hugging Face、ModelScope 链接时优先使用；任务本会使用 curl、wget、requests、Invoke-WebRequest、浏览器另存或临时下载代码时也必须改用本 skill。覆盖断点续传、进度、可信度与哈希校验、结构化日志和下载失败诊断；普通网页阅读或小型 API JSON 查询且不落盘时不使用。"
 metadata:
   agent_created: true
-  skill_version: "1.1.0"
-  app_version: "2.4.5"
+  skill_version: "1.1.1"
+  app_version: "2.4.6"
 ---
 
 # EDM Download

@@ -88,6 +88,23 @@ def test_add_task_without_url_fails():
     assert res["ok"] is False
 
 
+def test_add_task_emits_one_grouped_download_started_event():
+    api = _make_api()
+    events = []
+    api.engine.events.on("download_started", events.append)
+
+    res = api.add_task({
+        "urls": ["http://x/a.zip", "http://x/b.zip"],
+        "save_path": str(Path(tempfile.mkdtemp())),
+    })
+
+    assert res["ok"] is True and res["count"] == 2
+    assert len(events) == 1
+    assert events[0]["count"] == 2
+    assert events[0]["ids"] == res["ids"]
+    assert events[0]["source"] == "manual"
+
+
 def test_add_task_detects_magnet_and_torrent_url():
     api = _make_api()
     magnet = "magnet:?xt=urn:btih:" + "0" * 40 + "&dn=Sample"

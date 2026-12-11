@@ -6,7 +6,7 @@
 [![CI](https://github.com/krait590/EasyDownloadManager/actions/workflows/ci.yml/badge.svg)](https://github.com/krait590/EasyDownloadManager/actions/workflows/ci.yml)
 ![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D6?logo=windows)
 ![Python](https://img.shields.io/badge/Python-3.13-blue?logo=python)
-![Version](https://img.shields.io/badge/version-2.4.5-orange)
+![Version](https://img.shields.io/badge/version-2.4.6-orange)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
 ---
@@ -85,7 +85,7 @@ py -3 edm_cli.py download <URL> -o <保存目录> --name <文件名> --threads 8
 
 ### 3. 桌面应用
 
-Windows 10/11 x64，Vue + pywebview 界面。运行安装包 `EasyDownloadManager_Setup_2.4.5.exe` 即可，安装不需要管理员权限，升级会保留 `%APPDATA%\EDM` 中的配置、历史、组件和加密空间。
+Windows 10/11 x64，Vue + pywebview 界面。运行安装包 `EasyDownloadManager_Setup_2.4.6.exe` 即可，安装不需要管理员权限，升级会保留 `%APPDATA%\EDM` 中的配置、历史、组件和加密空间。
 
 ## 特色功能
 
@@ -94,6 +94,7 @@ Windows 10/11 x64，Vue + pywebview 界面。运行安装包 `EasyDownloadManage
 Chrome / Edge MV3 扩展，安装后显示当前标签页的媒体候选，并接管浏览器下载：
 
 - 小于 1 MiB 的下载留给浏览器；达到阈值或大小未知时先由 EDM 确认，再取消浏览器条目；
+- 浏览器确认使用独立置顶小窗，可记住“此站点 / 此文件类型 / 所有下载”的选择；关闭小窗会立即交还浏览器下载；
 - 主程序未启动、宿主失效、用户拒绝或连接断开时，**立即回退浏览器下载**，只清理未完成的 `.crdownload`；
 - 携带目标 URL 的 Cookie / Referer / User-Agent，登录态不丢；规则可记忆“总是 EDM / 总是浏览器”；
 - 扩展只通过 Native Messaging 和受 ACL 保护的命名管道通信，**不开放固定 HTTP 端口**。

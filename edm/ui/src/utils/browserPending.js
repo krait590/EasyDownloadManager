@@ -48,3 +48,11 @@ export function cancelActionLabel(count) {
   const total = Number(count || 0)
   return total > 1 ? '全部交还' : ''
 }
+
+export function captureDecisionNotice(accept, item = {}) {
+  if (accept) return null
+  return {
+    title: '已交还浏览器',
+    message: item.filename || item.host || ''
+  }
+}

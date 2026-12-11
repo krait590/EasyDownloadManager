@@ -62,6 +62,7 @@ import { Download, KeyRound, ShieldCheck, X } from 'lucide-vue-next'
 import { call } from '../api/bridge'
 import {
   cancelActionLabel,
+  captureDecisionNotice,
   mergePendingCapture,
   reconcilePending
 } from '../utils/browserPending'
@@ -146,10 +147,8 @@ async function decide(accept) {
     if (!response || !response.ok) throw new Error((response && response.error) || '确认失败')
     removeCapture(item.capture_id)
     rememberScope.value = ''
-    window.EDM.emit('notification', {
-      title: accept ? '已接管浏览器下载' : '已交还浏览器',
-      message: item.filename || item.host || ''
-    })
+    const notice = captureDecisionNotice(accept, item)
+    if (notice) window.EDM.emit('notification', notice)
   } catch (error) {
     window.EDM.emit('notification', { title: '浏览器下载确认失败', message: String(error.message || error) })
     schedulePendingRefresh(0)

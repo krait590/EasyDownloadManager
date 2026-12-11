@@ -78,6 +78,19 @@ test('clearing selected captures leaves unrelated browser work pending', () => {
   assert.deepEqual(Object.keys(remaining), ['dl-2'])
 })
 
+test('failed browser restore keeps the capture queued for a heartbeat retry', () => {
+  const pending = {
+    'dl-1': { url: 'https://download.test/one.exe', filename: 'one.exe', createdAt: now },
+    'dl-2': { url: 'https://download.test/two.exe', filename: 'two.exe', createdAt: now }
+  }
+
+  const failed = queue.settlePendingRestore(pending, 'dl-1', false)
+  const restored = queue.settlePendingRestore(failed, 'dl-1', true)
+
+  assert.deepEqual(Object.keys(failed), ['dl-1', 'dl-2'])
+  assert.deepEqual(Object.keys(restored), ['dl-2'])
+})
+
 test('an extension request uses the canonical backend capture id', () => {
   assert.equal(
     queue.canonicalCaptureId({

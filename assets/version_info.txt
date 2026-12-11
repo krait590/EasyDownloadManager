@@ -15,12 +15,12 @@ VSVersionInfo(
       StringTable('080404b0', [
         StringStruct('CompanyName', 'EDM Project'),
         StringStruct('FileDescription', 'EasyDownloadManager - 全能离线下载管理器'),
-        StringStruct('FileVersion', '2.4.5'),
+        StringStruct('FileVersion', '2.4.6'),
         StringStruct('InternalName', 'EasyDownloadManager'),
         StringStruct('LegalCopyright', 'MIT License'),
         StringStruct('OriginalFilename', 'EasyDownloadManager.exe'),
         StringStruct('ProductName', 'EasyDownloadManager'),
-        StringStruct('ProductVersion', '2.4.5')
+        StringStruct('ProductVersion', '2.4.6')
       ])
     ]),
     VarFileInfo([VarStruct('Translation', [2052, 1200])])

@@ -64,11 +64,19 @@ def _fatal_dialog(message: str):
             pass
 
 
-def create_tray(window, on_quit, link_manager=None):
+def create_tray(window, on_quit, link_manager=None, on_show=None):
     """在系统托盘创建图标（独立线程运行）。"""
     import pystray
+
+    def show_main():
+        try:
+            window.show()
+        finally:
+            if on_show:
+                on_show()
+
     # default=True：Windows 下双击托盘图标触发此项，直接拉起主窗口
-    items = [pystray.MenuItem("显示主窗口", lambda: window.show(), default=True)]
+    items = [pystray.MenuItem("显示主窗口", show_main, default=True)]
     if link_manager is not None:
         def send_clipboard():
             result = link_manager.send_clipboard_now()
@@ -123,7 +131,7 @@ def _sendto_paths_from_argv(argv):
 
 
 def run():
-    from edm.capture_window import CaptureWindowController
+    from edm.capture_window import CaptureWindowController, format_download_started
     from edm.config import Config
     from edm.database import Database
     from edm.engine import DownloadManager
@@ -200,6 +208,15 @@ def run():
         width=1200, height=800, min_size=(960, 640),
         hidden="--background" in sys.argv)
     holder["window"] = window
+    background = "--background" in sys.argv
+    window_visible = {"value": not background}
+
+    def set_window_visible(value):
+        window_visible["value"] = bool(value)
+
+    window.events.shown += lambda: set_window_visible(True)
+    window.events.restored += lambda: set_window_visible(True)
+    window.events.minimized += lambda: set_window_visible(False)
 
     capture_ready = threading.Event()
     capture_queue = queue.Queue()
@@ -277,11 +294,27 @@ def run():
     tray = None
     if not config.get("tray_icon_hidden", False):
         tray = create_tray(window, lambda icon: (icon.stop(), window.destroy()),
-                           link_manager=link)
+                           link_manager=link,
+                           on_show=lambda: set_window_visible(True))
+
+    def notify_download_started(payload):
+        if window_visible["value"] or tray is None:
+            return
+        controller = capture_controller.get("value")
+        if controller is not None and controller.has_window:
+            return
+        title, message = format_download_started(payload or {})
+        try:
+            tray.notify(message, title)
+        except Exception:
+            pass
+
+    engine.events.on("download_started", notify_download_started)
 
     def on_closing():
         # 有托盘时关闭按钮只隐藏窗口，退出由托盘菜单触发
         if tray is not None:
+            set_window_visible(False)
             window.hide()
             return False
         return True

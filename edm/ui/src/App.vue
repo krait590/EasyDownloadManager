@@ -116,6 +116,7 @@ import BrowserCaptureDialog from './components/BrowserCaptureDialog.vue'
 import TaskContextMenu from './components/TaskContextMenu.vue'
 import { useAppStore } from './stores/app'
 import { useTasksStore } from './stores/tasks'
+import { buildStartNotification } from './utils/downloadFeedback'
 
 const route = useRoute()
 const store = useAppStore()
@@ -125,6 +126,7 @@ let offTaskUpdated = null
 let offTaskRemoved = null
 let offBrowserCapture = null
 let offBrowserCleared = null
+let offDownloadStarted = null
 let refreshTimer = null
 
 // ---- 窗口级拖拽 ----
@@ -269,6 +271,9 @@ onMounted(() => {
   offBrowserCleared = window.EDM.on('browser_pending_cleared', () => {
     captureFallback.value = false
   })
+  offDownloadStarted = window.EDM.on('download_started', (payload) => {
+    window.EDM.emit('notification', buildStartNotification(payload || {}))
+  })
   // 3s 兜底刷新（页面可见时）
   refreshTimer = setInterval(() => {
     if (document.visibilityState === 'visible') tasksStore.refresh()
@@ -286,6 +291,7 @@ onUnmounted(() => {
   if (offTaskRemoved) offTaskRemoved()
   if (offBrowserCapture) offBrowserCapture()
   if (offBrowserCleared) offBrowserCleared()
+  if (offDownloadStarted) offDownloadStarted()
   if (refreshTimer) clearInterval(refreshTimer)
   window.removeEventListener('dragover', onDragOver)
   window.removeEventListener('dragenter', onDragEnter)

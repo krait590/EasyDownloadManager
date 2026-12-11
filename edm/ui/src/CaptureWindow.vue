@@ -212,9 +212,15 @@ async function finishWindow() {
 async function closeWindow() {
   if (busy.value) return
   try {
-    await call('capture_close')
-  } catch {
-    try { await call('capture_finish') } catch { /* ignore */ }
+    const response = await call('capture_close')
+    if (!response?.ok) throw new Error(response?.error || '关闭失败')
+  } catch (error) {
+    try {
+      const fallback = await call('capture_abort')
+      if (!fallback?.ok) throw new Error(fallback?.error || error.message || error)
+    } catch (fallbackError) {
+      error.value = String(fallbackError?.message || fallbackError)
+    }
   }
 }
 
@@ -292,8 +298,8 @@ onUnmounted(() => {
 }
 .close-button {
   margin-left: auto;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   border: 0;
   border-radius: 9px;
   display: grid;
@@ -370,8 +376,8 @@ onUnmounted(() => {
   cursor: pointer;
 }
 .remember-row input {
-  width: 17px;
-  height: 17px;
+  width: 18px;
+  height: 18px;
   margin: 0;
   accent-color: var(--primary);
   cursor: pointer;
@@ -379,7 +385,7 @@ onUnmounted(() => {
 .scope-select {
   margin-left: auto;
   width: 126px;
-  height: 32px;
+  height: 34px;
   padding: 0 26px 0 9px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -411,7 +417,7 @@ onUnmounted(() => {
   padding-top: 16px;
 }
 .capture-actions button {
-  height: 42px;
+  height: 44px;
   border-radius: 10px;
   display: inline-flex;
   align-items: center;
@@ -480,7 +486,7 @@ onUnmounted(() => {
 }
 .result-state .retry {
   min-width: 110px;
-  height: 38px;
+  height: 44px;
   margin-top: 16px;
   border-radius: 9px;
   font-family: inherit;
@@ -490,6 +496,8 @@ onUnmounted(() => {
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
   .spin { animation-duration: 1.8s; }
+  .close-button,
+  .primary-action { transition: none; }
   .primary-action:active:not(:disabled),
   .close-button:active:not(:disabled) { transform: none; }
 }
