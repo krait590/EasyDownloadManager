@@ -56,6 +56,8 @@ class CaptureWindowAPI:
         return self._finish("completed")
 
     def dismiss_pending(self) -> dict:
+        if self._finished:
+            return {"ok": True, "already_finished": True}
         try:
             pending = self.service.pending()
         except Exception as exc:
@@ -84,3 +86,77 @@ class CaptureWindowAPI:
             except Exception:
                 pass
         return {"ok": True}
+
+
+class CaptureWindowController:
+    """Own at most one compact capture window and its pending queue."""
+
+    def __init__(self, service, window_factory: Callable[[CaptureWindowAPI, dict], Any]):
+        self.service = service
+        self._window_factory = window_factory
+        self._window = None
+        self._api: Optional[CaptureWindowAPI] = None
+        self._lock = threading.RLock()
+
+    def show_capture(self, capture: dict) -> bool:
+        item = dict(capture or {})
+        with self._lock:
+            if self._window is not None and self._refresh_locked():
+                return True
+            self._window = None
+            self._api = None
+            api = CaptureWindowAPI(
+                self.service,
+                on_finish=self._on_window_finished,
+                initial_capture_id=str(item.get("capture_id") or ""),
+            )
+            try:
+                window = self._window_factory(api, item)
+            except Exception:
+                return False
+            if window is None:
+                return False
+            self._window = window
+            self._api = api
+            self._bind_closed(window, api)
+            return True
+
+    def _refresh_locked(self) -> bool:
+        window = self._window
+        if window is None:
+            return False
+        try:
+            window.evaluate_js(
+                "window.EDM_CAPTURE_REFRESH && window.EDM_CAPTURE_REFRESH()")
+            try:
+                window.show()
+            except Exception:
+                pass
+            return True
+        except Exception:
+            return False
+
+    def _bind_closed(self, window, api: CaptureWindowAPI) -> None:
+        try:
+            window.events.closed += lambda: self._on_window_closed(api)
+        except Exception:
+            pass
+
+    def _on_window_closed(self, api: CaptureWindowAPI) -> None:
+        with self._lock:
+            if self._api is not api:
+                return
+            self._window = None
+            self._api = None
+        api.dismiss_pending()
+
+    def _on_window_finished(self, _reason: str) -> None:
+        with self._lock:
+            window = self._window
+            self._window = None
+            self._api = None
+        if window is not None:
+            try:
+                window.destroy()
+            except Exception:
+                pass

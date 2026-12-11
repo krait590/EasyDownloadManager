@@ -70,12 +70,12 @@ def _launch_app():
         raise IPCError("EDM 未运行")
     if getattr(sys, "frozen", False):
         executable = sys.executable
-        args = [executable]
+        args = [executable, "--background"]
         cwd = str(Path(executable).resolve().parent)
     else:
         root = Path(__file__).resolve().parent.parent
         executable = sys.executable
-        args = [executable, str(root / "main.py")]
+        args = [executable, str(root / "main.py"), "--background"]
         cwd = str(root)
     flags = 0
     if os.name == "nt":

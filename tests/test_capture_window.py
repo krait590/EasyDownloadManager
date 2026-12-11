@@ -127,3 +127,80 @@ def test_capture_window_finish_reports_completion_once():
     assert api.capture_finish()["ok"] is True
 
     assert finished == ["completed"]
+
+
+class _ClosedEvent:
+    def __init__(self):
+        self.handlers = []
+
+    def __iadd__(self, handler):
+        self.handlers.append(handler)
+        return self
+
+
+class _FakeEvents:
+    def __init__(self):
+        self.closed = _ClosedEvent()
+
+
+class _FakeWindow:
+    def __init__(self):
+        self.events = _FakeEvents()
+        self.scripts = []
+        self.shown = 0
+        self.destroyed = 0
+
+    def evaluate_js(self, script):
+        self.scripts.append(script)
+
+    def show(self):
+        self.shown += 1
+
+    def restore(self):
+        pass
+
+    def destroy(self):
+        self.destroyed += 1
+        for handler in list(self.events.closed.handlers):
+            handler()
+
+
+def test_capture_controller_reuses_one_window_for_pending_queue():
+    from edm.capture_window import CaptureWindowController
+
+    engine, service = _service()
+    first = _capture(service, "cap-1")
+    second = _capture(service, "cap-2", "https://x.test/other.bin")
+    created = []
+    window = _FakeWindow()
+
+    def factory(api, capture):
+        created.append((api, capture))
+        return window
+
+    controller = CaptureWindowController(service, factory)
+
+    assert controller.show_capture(first["capture"]) is True
+    assert controller.show_capture(second["capture"]) is True
+
+    assert len(created) == 1
+    assert window.scripts
+    assert any("EDM_CAPTURE_REFRESH" in script for script in window.scripts)
+
+
+def test_capture_controller_closing_window_returns_pending_to_browser():
+    from edm.capture_window import CaptureWindowController
+
+    engine, service = _service()
+    _capture(service)
+    window = _FakeWindow()
+    decisions = []
+    engine.events.on("browser_decision", decisions.append)
+    controller = CaptureWindowController(service, lambda api, capture: window)
+    controller.show_capture(service.pending()[0])
+
+    for handler in list(window.events.closed.handlers):
+        handler()
+
+    assert service.pending() == []
+    assert decisions[0]["action"] == "browser"

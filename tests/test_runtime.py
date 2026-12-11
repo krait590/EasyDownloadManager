@@ -11,7 +11,7 @@ from edm.config import APP_VERSION, Config
 from edm.database import Database
 from edm.engine import DownloadManager
 from edm.ipc import AppPipeServer, MessageTooLarge, NamedPipeClient, SingleInstanceMutex
-from edm.native_host import validate_request
+from edm.native_host import _launch_app, validate_request
 from edm.runtime import DesktopRuntime
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows named pipes only")
@@ -127,3 +127,17 @@ def test_open_extensions_page_reports_missing_browser(monkeypatch):
 
     assert result["ok"] is False
     assert "Chrome" in result["error"]
+
+
+def test_native_launch_starts_background_mode(monkeypatch):
+    launched = []
+    monkeypatch.delenv("EDM_NATIVE_NO_LAUNCH", raising=False)
+    monkeypatch.setattr(
+        "edm.native_host.subprocess.Popen",
+        lambda args, **kwargs: launched.append(args),
+    )
+
+    _launch_app()
+
+    assert launched
+    assert launched[0][-1] == "--background"

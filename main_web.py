@@ -1,5 +1,6 @@
 ﻿"""EasyDownloadManager Web UI 入口：pywebview 窗口 + pystray 托盘。"""
 import os
+import queue
 import sys
 import threading
 import urllib.parse
@@ -31,6 +32,13 @@ def ui_url() -> str:
     if index.exists():
         return index.as_uri()
     return "data:text/html," + urllib.parse.quote(_NO_UI_HTML)
+
+
+def ui_capture_url(capture_id: str) -> str:
+    base = ui_url()
+    separator = "&" if "?" in base else "?"
+    encoded = urllib.parse.quote(str(capture_id or ""), safe="")
+    return f"{base}{separator}capture=1&capture_id={encoded}"
 
 
 def make_tray_image():
@@ -115,6 +123,7 @@ def _sendto_paths_from_argv(argv):
 
 
 def run():
+    from edm.capture_window import CaptureWindowController
     from edm.config import Config
     from edm.database import Database
     from edm.engine import DownloadManager
@@ -188,9 +197,68 @@ def run():
 
     window = webview.create_window(
         "EasyDownloadManager", ui_url(), js_api=api,
-        width=1200, height=800, min_size=(960, 640))
+        width=1200, height=800, min_size=(960, 640),
+        hidden="--background" in sys.argv)
     holder["window"] = window
-    runtime = DesktopRuntime(engine, window_getter, api)
+
+    capture_ready = threading.Event()
+    capture_queue = queue.Queue()
+    capture_worker_started = threading.Event()
+    capture_controller = {}
+
+    def create_capture_window(capture_api, capture):
+        if not capture_ready.wait(10):
+            return None
+        try:
+            return webview.create_window(
+                "EasyDownloadManager - 下载确认",
+                ui_capture_url(str(capture.get("capture_id") or "")),
+                js_api=capture_api,
+                width=480,
+                height=430,
+                min_size=(420, 360),
+                resizable=False,
+                on_top=True,
+                background_color="#0f172a",
+            )
+        except Exception:
+            return None
+
+    def show_capture_fallback(capture):
+        try:
+            window.show()
+            window.restore()
+        except Exception:
+            pass
+        engine.events.emit("browser_capture", {"capture": dict(capture or {})})
+
+    def capture_worker():
+        while True:
+            capture = capture_queue.get()
+            try:
+                if capture is None:
+                    return
+                controller = capture_controller.get("value")
+                if controller is None:
+                    controller = CaptureWindowController(
+                        runtime.browser, create_capture_window)
+                    capture_controller["value"] = controller
+                if not controller.show_capture(capture):
+                    show_capture_fallback(capture)
+            finally:
+                capture_queue.task_done()
+
+    def show_capture(capture):
+        capture_queue.put(dict(capture or {}))
+        if not capture_worker_started.is_set():
+            capture_worker_started.set()
+            threading.Thread(target=capture_worker, name="edm-capture-window",
+                             daemon=True).start()
+        return True
+
+    runtime = DesktopRuntime(
+        engine, window_getter, api, show_capture=show_capture)
+    window.events.loaded += lambda: capture_ready.set()
 
     # 文件关联：前端加载完成后导入命令行传入的 .edmtask / .edmchain
     if any(a.lower().endswith((".edmtask", ".edmchain")) and os.path.isfile(a)
@@ -228,6 +296,10 @@ def run():
             engine.events.emit("notification", "浏览器桥接启动失败", str(exc))
         webview.start(debug=bool(os.environ.get("EDM_DEBUG")))
     finally:
+        try:
+            capture_queue.put_nowait(None)
+        except Exception:
+            pass
         runtime.stop()
         link.stop()
         engine.shutdown()
