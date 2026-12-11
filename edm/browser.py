@@ -211,6 +211,7 @@ class BrowserRules:
 class BrowserService:
     def __init__(self, engine, components=None,
                  show_window: Optional[Callable[[], Any]] = None,
+                 show_capture: Optional[Callable[[dict], bool]] = None,
                  broadcast: Optional[Callable[[str, dict], Any]] = None):
         self.engine = engine
         self.components = components
@@ -219,6 +220,7 @@ class BrowserService:
         self._pending: Dict[str, dict] = {}
         self._results: Dict[str, dict] = {}
         self._show = show_window
+        self._show_capture = show_capture
         self._broadcast = broadcast
 
     def _emit(self, event: str, payload: dict):
@@ -238,6 +240,14 @@ class BrowserService:
                 self._show()
             except Exception:
                 pass
+
+    def _present_capture(self, capture: dict) -> bool:
+        if not self._show_capture:
+            return False
+        try:
+            return bool(self._show_capture(dict(capture or {})))
+        except Exception:
+            return False
 
     def _remember(self, payload: dict, mode: str) -> bool:
         scope = str(payload.get("remember_scope") or "").strip().lower()
@@ -356,8 +366,9 @@ class BrowserService:
             self._prune()
             self._pending[capture_id] = pending
         public = self._public_pending(pending)
-        self._show_app()
-        self._emit("browser_capture", {"capture": public})
+        if not self._present_capture(public):
+            self._show_app()
+            self._emit("browser_capture", {"capture": public})
         return {"action": "confirm", "capture": public, "capture_id": capture_id}
 
     def _create_task(self, data: dict, url: str, page_url: str, filename: str,

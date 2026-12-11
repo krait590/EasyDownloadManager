@@ -147,6 +147,53 @@ def test_browser_capture_collapses_browser_uniquify_filename_variants():
     assert len(service.pending()) == 1
 
 
+def test_ask_capture_delegates_without_showing_main_window():
+    engine, _ = _service()
+    shown = []
+    delegated = []
+    service = BrowserService(
+        engine,
+        show_window=lambda: shown.append(True),
+        show_capture=lambda capture: delegated.append(capture) or True,
+    )
+
+    result = service.capture({
+        "capture_id": "dl-compact",
+        "url": "https://download.test/tool.exe",
+        "page_url": "https://download.test/page",
+        "filename": "tool.exe",
+        "size": 5_000_000,
+    })
+
+    assert result["action"] == "confirm"
+    assert shown == []
+    assert delegated[0]["capture_id"] == "dl-compact"
+    assert service.pending()[0]["capture_id"] == "dl-compact"
+
+
+def test_ask_capture_falls_back_to_main_window_when_compact_window_fails():
+    engine, _ = _service()
+    shown = []
+    emitted = []
+    engine.events.on("browser_capture", emitted.append)
+    service = BrowserService(
+        engine,
+        show_window=lambda: shown.append(True),
+        show_capture=lambda capture: False,
+    )
+
+    result = service.capture({
+        "capture_id": "dl-fallback",
+        "url": "https://download.test/tool.exe",
+        "filename": "tool.exe",
+        "size": 5_000_000,
+    })
+
+    assert result["action"] == "confirm"
+    assert shown == [True]
+    assert emitted[0]["capture"]["capture_id"] == "dl-fallback"
+
+
 def test_browser_cancel_all_discards_queue_and_notifies_extension():
     engine, service = _service()
     cleared = []

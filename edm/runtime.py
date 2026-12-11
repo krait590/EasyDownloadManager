@@ -129,7 +129,8 @@ def _clean_rules(raw: Any) -> dict:
 
 
 class DesktopRuntime:
-    def __init__(self, engine, window_getter: Callable[[], Any], api=None, clock=None):
+    def __init__(self, engine, window_getter: Callable[[], Any], api=None, clock=None,
+                 show_capture: Optional[Callable[[dict], bool]] = None):
         self.engine = engine
         self.window_getter = window_getter
         self.api = api
@@ -145,7 +146,7 @@ class DesktopRuntime:
         self.host_registration_error = ""
         self.browser = BrowserService(
             engine, self.components, show_window=self.show_window,
-            broadcast=self.broadcast)
+            show_capture=show_capture, broadcast=self.broadcast)
         if api is not None:
             api.browser_service = self.browser
             api.components = self.components

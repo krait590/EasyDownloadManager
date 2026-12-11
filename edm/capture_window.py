@@ -1,0 +1,86 @@
+# -*- coding: utf-8 -*-
+"""State API for the compact browser-capture confirmation window."""
+from __future__ import annotations
+
+import threading
+from typing import Any, Callable, Optional
+
+
+class CaptureWindowAPI:
+    def __init__(self, service, on_finish: Optional[Callable[[str], Any]] = None,
+                 initial_capture_id: str = ""):
+        self.service = service
+        self._on_finish = on_finish
+        self._initial_capture_id = str(initial_capture_id or "").strip()
+        self._finished = False
+        self._finish_lock = threading.Lock()
+
+    def capture_state(self) -> dict:
+        try:
+            pending = self.service.pending()
+            return {
+                "ok": True,
+                "pending": pending,
+                "count": len(pending),
+                "initial_capture_id": self._initial_capture_id,
+            }
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def capture_decide(self, payload: Optional[dict] = None) -> dict:
+        data = dict(payload or {})
+        capture_id = str(data.get("capture_id") or "").strip()
+        if not capture_id:
+            return {"ok": False, "error": "缺少待确认任务"}
+        scope = str(data.get("remember_scope") or "").strip().lower()
+        remember_all = scope == "all"
+        clean = dict(data)
+        clean["remember"] = bool(data.get("remember")) and not remember_all
+        if remember_all:
+            clean.pop("remember_scope", None)
+            clean.pop("remember_key", None)
+        try:
+            result = self.service.decide(clean)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+        default_mode = ""
+        if remember_all:
+            default_mode = "edm" if bool(data.get("accept")) else "browser"
+            self.service.engine.config.set("browser_default_mode", default_mode)
+            self.service.engine.events.emit("config_changed")
+            self.service._emit("browser_rules_changed", self.service.rules.public())
+        return {"ok": True, "result": result, "default_mode": default_mode}
+
+    def capture_finish(self) -> dict:
+        return self._finish("completed")
+
+    def dismiss_pending(self) -> dict:
+        try:
+            pending = self.service.pending()
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        count = 0
+        for item in pending:
+            capture_id = str((item or {}).get("capture_id") or "")
+            if not capture_id:
+                continue
+            try:
+                self.service.decide({"capture_id": capture_id, "accept": False})
+                count += 1
+            except Exception:
+                continue
+        self._finish("dismissed")
+        return {"ok": True, "count": count}
+
+    def _finish(self, reason: str) -> dict:
+        with self._finish_lock:
+            if self._finished:
+                return {"ok": True, "already_finished": True}
+            self._finished = True
+        if self._on_finish:
+            try:
+                self._on_finish(reason)
+            except Exception:
+                pass
+        return {"ok": True}
