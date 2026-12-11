@@ -55,8 +55,8 @@ test('browser uniquify filename variants collapse to the underlying URL', () => 
   )
 })
 
-test('a single pending capture still offers a one-click cancel action', () => {
+test('the mass return action only appears when more than one capture is pending', () => {
   assert.equal(cancelActionLabel(0), '')
-  assert.equal(cancelActionLabel(1), '取消')
-  assert.equal(cancelActionLabel(2), '全部取消')
+  assert.equal(cancelActionLabel(1), '')
+  assert.equal(cancelActionLabel(2), '全部交还')
 })

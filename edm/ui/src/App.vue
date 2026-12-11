@@ -83,7 +83,7 @@
     </main>
 
     <!-- 全局通知 -->
-    <BrowserCaptureDialog />
+    <BrowserCaptureDialog v-if="captureFallback" />
     <TaskContextMenu />
     <Toasts />
 
@@ -123,10 +123,13 @@ const tasksStore = useTasksStore()
 let offTaskAdded = null
 let offTaskUpdated = null
 let offTaskRemoved = null
+let offBrowserCapture = null
+let offBrowserCleared = null
 let refreshTimer = null
 
 // ---- 窗口级拖拽 ----
 const dragOver = ref(false)
+const captureFallback = ref(false)
 
 function isLink(s) {
   const t = (s || '').trim()
@@ -260,6 +263,12 @@ onMounted(() => {
   offTaskAdded = window.EDM.on('task_added', (p) => tasksStore.applyUpdate(p && p.id))
   offTaskUpdated = window.EDM.on('task_updated', (p) => tasksStore.applyUpdate(p && p.id))
   offTaskRemoved = window.EDM.on('task_removed', (p) => tasksStore.removeLocal(p && p.id))
+  offBrowserCapture = window.EDM.on('browser_capture', () => {
+    captureFallback.value = true
+  })
+  offBrowserCleared = window.EDM.on('browser_pending_cleared', () => {
+    captureFallback.value = false
+  })
   // 3s 兜底刷新（页面可见时）
   refreshTimer = setInterval(() => {
     if (document.visibilityState === 'visible') tasksStore.refresh()
@@ -275,6 +284,8 @@ onUnmounted(() => {
   if (offTaskAdded) offTaskAdded()
   if (offTaskUpdated) offTaskUpdated()
   if (offTaskRemoved) offTaskRemoved()
+  if (offBrowserCapture) offBrowserCapture()
+  if (offBrowserCleared) offBrowserCleared()
   if (refreshTimer) clearInterval(refreshTimer)
   window.removeEventListener('dragover', onDragOver)
   window.removeEventListener('dragenter', onDragEnter)

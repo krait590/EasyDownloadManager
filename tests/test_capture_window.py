@@ -54,6 +54,7 @@ def test_capture_window_state_excludes_credentials_and_counts_queue():
 
     assert state["ok"] is True
     assert state["count"] == 2
+    assert state["theme"] in {"dark", "light", "system"}
     assert "session=secret" not in str(state)
     assert all(item["cookie_present"] for item in state["pending"])
 
@@ -127,6 +128,19 @@ def test_capture_window_finish_reports_completion_once():
     assert api.capture_finish()["ok"] is True
 
     assert finished == ["completed"]
+
+
+def test_capture_window_close_hands_pending_back_to_browser():
+    from edm.capture_window import CaptureWindowAPI
+
+    engine, service = _service()
+    _capture(service)
+    api = CaptureWindowAPI(service)
+
+    result = api.capture_close()
+
+    assert result["ok"] is True
+    assert service.pending() == []
 
 
 class _ClosedEvent:

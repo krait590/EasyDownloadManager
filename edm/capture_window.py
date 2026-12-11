@@ -23,6 +23,7 @@ class CaptureWindowAPI:
                 "pending": pending,
                 "count": len(pending),
                 "initial_capture_id": self._initial_capture_id,
+                "theme": str(self.service.engine.config.get("theme", "dark") or "dark"),
             }
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
@@ -54,6 +55,9 @@ class CaptureWindowAPI:
 
     def capture_finish(self) -> dict:
         return self._finish("completed")
+
+    def capture_close(self) -> dict:
+        return self.dismiss_pending()
 
     def dismiss_pending(self) -> dict:
         if self._finished:

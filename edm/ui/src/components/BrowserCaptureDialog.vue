@@ -37,7 +37,7 @@
 
         <footer>
           <button
-            v-if="pending.length"
+            v-if="cancelLabel"
             class="cancel-all"
             :disabled="modalBusy"
             :aria-label="cancelLabel"
@@ -160,20 +160,24 @@ async function decide(accept) {
 
 async function cancelPending() {
   if (!pending.value.length || modalBusy.value) return
-  const count = pending.value.length
-  const item = current.value
+  const rows = [...pending.value]
   clearingAll.value = true
   try {
-    const response = await call('browser_cancel_all')
-    if (!response || !response.ok) throw new Error((response && response.error) || '取消失败')
+    for (const item of rows) {
+      const response = await call('browser_decide', {
+        capture_id: item.capture_id,
+        accept: false
+      })
+      if (!response || !response.ok) throw new Error((response && response.error) || '交还失败')
+    }
     pending.value = []
     rememberScope.value = ''
     window.EDM.emit('notification', {
-      title: count > 1 ? '已取消全部待确认' : '已取消待确认',
-      message: count > 1 ? `${count} 个下载` : (item?.filename || item?.host || '')
+      title: '已交还全部待确认',
+      message: `${rows.length} 个下载`
     })
   } catch (error) {
-    window.EDM.emit('notification', { title: '取消待确认失败', message: String(error.message || error) })
+    window.EDM.emit('notification', { title: '交还待确认失败', message: String(error.message || error) })
     schedulePendingRefresh(0)
   } finally {
     clearingAll.value = false
