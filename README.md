@@ -47,7 +47,7 @@ EasyDownloadManager 把这些问题一次性解决，并封装成**所有 agent 
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\sync_edm_skill.ps1
 ```
 
-脚本会把 `skills/edm-download/` 更新到 `~/.agents/skills/edm-download`，并为 Codex、Claude Code、CodeBuddy、WorkBuddy 建立指向同一份技能的目录联接。之后这些 agent 遇到下载、续传、查失败原因等任务会按 skill 描述自动选择统一入口。
+脚本会把 `skills/edm-download/` 更新到 `~/.agents/skills/edm-download`，同步当前 `CODEX_HOME`，并为 Claude Code、CodeBuddy、WorkBuddy 建立指向同一份技能的目录联接。之后这些 agent 遇到下载、续传、查失败原因等任务会按 skill 描述自动选择统一入口；大于 100 MiB 时直接使用 EDM，小文件失败后自动回退 EDM。
 
 ```bash
 python "<SKILL_DIR>/scripts/edm_dl.py" doctor

@@ -1,9 +1,9 @@
 ---
 name: edm-download
-description: "本机统一下载入口（EasyDownloadManager）。当用户要求下载、保存到本地、拉取模型/数据集/安装包，或给出可下载的 HTTP(S)、GitHub Release、Hugging Face、ModelScope 链接时优先使用；任务本会使用 curl、wget、requests、Invoke-WebRequest、浏览器另存或临时下载代码时也必须改用本 skill。覆盖断点续传、进度、可信度与哈希校验、结构化日志和下载失败诊断；普通网页阅读或小型 API JSON 查询且不落盘时不使用。"
+description: "下载资源或原生 curl/wget/requests/浏览器下载失败、断线、卡住、校验不一致时使用 EasyDownloadManager：大于 100 MiB（104857600 bytes）直接走 EDM；100 MiB 以下可先自行下载，失败后自动回退 EDM。覆盖 HTTP(S)、GitHub Release、Hugging Face、ModelScope、断点续传、进度、哈希与诊断；只读网页或内存 JSON 不使用。"
 metadata:
   agent_created: true
-  skill_version: "1.1.1"
+  skill_version: "1.2.0"
   app_version: "2.4.6"
 ---
 
@@ -11,12 +11,22 @@ metadata:
 
 本机统一的下载入口。它把 `EDM_HOME`（默认从当前仓库或技能目录自动定位）的下载引擎包装成 agent 可直接调用的命令，并把每次探测、开始、进度、失败、成功都写进共享应用日志。
 
-**优先使用本技能处理下载**，不要临时手写 `curl` / `requests` / `Invoke-WebRequest` / `wget`。手写方案会漏掉这台机器上已经被验证过的断点续传和 CDN 探测逻辑（例如 ModelScope 的 HEAD 不返回 `Content-Length`，旧逻辑会把 936 MB 文件当成 0 字节不可续传）。
+这是本机可靠的下载器与故障回退入口。大于 100 MiB 时直接使用 EDM；较小文件允许 agent 先尝试原生下载。原生路径一旦失败，不要继续手写第二个下载脚本，立即回退 EDM。
+
+## 100 MiB 路由与失败回退
+
+阈值固定为 **100 MiB = 100 × 1024 × 1024 = 104857600 bytes**。
+
+- 已知大小 **大于 100 MiB**：直接走 EDM，不要询问“要不要用 EDM”。
+- **100 MiB 或更小**：agent 可先用 `curl`、`wget`、`requests`、原生库或浏览器下载；只要成功并完成完整性检查，就不需要 EDM。
+- **任何大小**：原生方式超时、断线、卡住、非零退出、产物缺失/截断、字节数不一致或校验失败后，立即改用 EDM。不要重复手写下载方案。
+- 大小未知：可先按任务上下文尝试原生方式；若预计是大文件、需要登录态/续传，或原生方式已经失败，直接使用 EDM。
+- 只有 `doctor` 明确不可用，或 `probe` 判定 `untrusted` 时才停止 EDM 路径并说明原因。
 
 ## 触发条件
 
-- 用户说“下载 / 保存到本地 / 拉模型 / 拉数据 / 下数据集 / 取安装包 / 更新文件”，或给出任何准备落盘的 HTTP(S) 链接时，直接使用本技能，不需要用户点名 `$edm-download`。
-- 任务原本准备调用 `curl`、`wget`、`requests`、`httpx`、`Invoke-WebRequest`、浏览器另存或临时写下载脚本时，改用本技能。
+- 用户说“下载 / 保存到本地 / 拉模型 / 拉数据 / 下数据集 / 取安装包 / 更新文件”，或给出准备落盘的 HTTP(S) 链接时，按上面的 100 MiB 规则选择原生方式或 EDM，不需要用户点名 `$edm-download`。
+- 任务准备调用 `curl`、`wget`、`requests`、`httpx`、`Invoke-WebRequest`、浏览器另存或临时下载脚本且失败时，立即改用本技能，不要继续换库或重写脚本。
 - 用户询问下载进度、断点续传、可信度、哈希、失败原因或历史下载记录时，也使用本技能。
 - 仅阅读网页、调用 API 获取小型 JSON 且不保存为文件时，不使用本技能。
 
@@ -41,7 +51,7 @@ python "<SKILL_DIR>/scripts/edm_dl.py" probe "<URL>" --proxy http://127.0.0.1:78
 | verdict | 含义 | agent 应该怎么做 |
 |---|---|---|
 | `trusted` | 2xx + 已知大小 + 支持 Range + HTTPS | 可以直接下载；已知校验值时带上 `--hash` |
-| `caution` | 可下但缺一项（如不支持续传/明文 HTTP） | 告知用户风险后再下 |
+| `caution` | 可下但缺一项（如不支持续传/明文 HTTP） | 可继续下载，并在结果中说明风险 |
 | `untrusted` | 探测失败、非 2xx 或大小未知 | 不要直接开大文件下载，先换源或补鉴权 |
 
 ### 下载
@@ -114,12 +124,14 @@ python "<SKILL_DIR>/scripts/edm_dl.py" report --days 7 --save
 
 ## 4. 给 agent 的行为约定
 
-1. 下载类请求一律走这个脚本；只有在 `doctor` 明确不可用时才说明情况并用其他方式。
-2. 大文件先 `probe`，把 `trust` 结论如实告诉用户；`untrusted` 不要硬下。
-3. 有官方哈希就传 `--hash`；没有就在交付时说明"仅字节数一致，未做密码学校验"。
-4. 长任务以 `status` 轮询为主，不要重复发起同一个下载。
-5. 失败时读 `logs --task <ID>`，按 `error_category` 决定是否重试、续传或换源；同一错误连续两次以上时查 `report`，并把结论反馈给用户。
-6. 不要删除或修改 `%APPDATA%\EDM\logs` 下的日志；它们是改进下载器的依据。
+1. 大于 100 MiB 或原生下载失败时必须走这个脚本；100 MiB 以下且原生方式成功时无需调用 EDM。
+2. 已知大于 100 MiB 时直接自动接管，不再确认是否使用 EDM。
+3. 原生下载只要满足任一失败条件，就立即回退 EDM：超时、连接重置、长时间无进度、非零退出、文件缺失/截断、大小不符、哈希不符。
+4. EDM 路径先 `probe`，把 `trust` 结论如实告诉用户；`untrusted` 不要硬下。
+5. 有官方哈希就传 `--hash`；没有就在交付时说明"仅字节数一致，未做密码学校验"。
+6. 长任务以 `status` 轮询为主，不要重复发起同一个下载。
+7. 失败时读 `logs --task <ID>`，按 `error_category` 决定是否重试、续传或换源；同一错误连续两次以上时查 `report`，并把结论反馈给用户。
+8. 不要删除或修改 `%APPDATA%\EDM\logs` 下的日志；它们是改进下载器的依据。
 
 ## 5. 依赖与边界
 

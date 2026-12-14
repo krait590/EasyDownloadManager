@@ -2,6 +2,7 @@
 param(
     [string]$SourceDir,
     [string]$UserHome = $HOME,
+    [string]$CodexHome = $env:CODEX_HOME,
     [switch]$Quiet
 )
 
@@ -92,7 +93,12 @@ if (-not (Test-Path -LiteralPath (Join-Path $projectRoot "edm\engine.py"))) {
 )
 
 $agentRoots = [ordered]@{
-    codex = Join-Path $UserHome ".codex"
+    codex = if ([string]::IsNullOrWhiteSpace($CodexHome)) {
+        Join-Path $UserHome ".codex"
+    }
+    else {
+        [IO.Path]::GetFullPath($CodexHome)
+    }
     claude = Join-Path $UserHome ".claude"
     codebuddy = Join-Path $UserHome ".codebuddy"
     workbuddy = Join-Path $UserHome ".workbuddy"

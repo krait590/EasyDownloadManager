@@ -18,6 +18,8 @@ def test_sync_installs_skill_into_all_agent_roots(tmp_path):
     assert powershell, "Windows PowerShell is required"
 
     user_home = tmp_path / "home"
+    codex_home = tmp_path / "codex-home"
+    codex_home.mkdir(parents=True)
     for root in (".codex", ".claude", ".codebuddy", ".workbuddy"):
         (user_home / root).mkdir(parents=True)
 
@@ -32,6 +34,8 @@ def test_sync_installs_skill_into_all_agent_roots(tmp_path):
         str(SKILL_DIR),
         "-UserHome",
         str(user_home),
+        "-CodexHome",
+        str(codex_home),
     ]
 
     first = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
@@ -45,13 +49,29 @@ def test_sync_installs_skill_into_all_agent_roots(tmp_path):
         "workbuddy",
     }
 
-    canonical_skill = user_home / ".agents" / "skills" / "edm-download" / "SKILL.md"
-    expected = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
-    assert canonical_skill.read_text(encoding="utf-8") == expected
+    relative_files = (
+        Path("SKILL.md"),
+        Path("agents") / "openai.yaml",
+        Path("evals") / "evals.json",
+        Path("scripts") / "edm_dl.py",
+    )
+    expected = {
+        relative: (SKILL_DIR / relative).read_bytes()
+        for relative in relative_files
+    }
+    canonical_skill = user_home / ".agents" / "skills" / "edm-download"
+    for relative in relative_files:
+        assert (canonical_skill / relative).read_bytes() == expected[relative]
 
-    for root in (".codex", ".claude", ".codebuddy", ".workbuddy"):
-        installed = user_home / root / "skills" / "edm-download" / "SKILL.md"
-        assert installed.read_text(encoding="utf-8") == expected
+    installed_roots = (
+        codex_home / "skills" / "edm-download",
+        user_home / ".claude" / "skills" / "edm-download",
+        user_home / ".codebuddy" / "skills" / "edm-download",
+        user_home / ".workbuddy" / "skills" / "edm-download",
+    )
+    for installed_root in installed_roots:
+        for relative in relative_files:
+            assert (installed_root / relative).read_bytes() == expected[relative]
 
     second = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
     assert second.returncode == 0, second.stderr

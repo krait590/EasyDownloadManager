@@ -1,6 +1,6 @@
 interface:
   display_name: "EDM 下载器（跨 agent）"
-  short_description: "本机统一接管下载、断点续传、哈希校验与失败诊断入口"
-  default_prompt: "Use $edm-download to download this URL with resume, verification, and failure diagnostics."
+  short_description: "大于 100 MiB 直接 EDM，小文件失败自动回退"
+  default_prompt: "Use $edm-download to try smaller downloads normally and automatically fall back to EDM on failure; route downloads over 100 MiB through EDM directly."
 policy:
   allow_implicit_invocation: true
