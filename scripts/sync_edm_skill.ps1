@@ -114,7 +114,13 @@ foreach ($entry in $agentRoots.GetEnumerator()) {
     $skillsRoot = Join-Path $entry.Value "skills"
     New-Item -ItemType Directory -Force -Path $skillsRoot | Out-Null
     $destination = Join-Path $skillsRoot "edm-download"
-    $mode = "junction"
+    $mode = "copy"
+
+    if ([StringComparer]::OrdinalIgnoreCase.Equals(
+            [IO.Path]::GetFullPath($destination),
+            [IO.Path]::GetFullPath($canonical))) {
+        throw "Agent skill destination must differ from the canonical directory: $destination"
+    }
 
     if (Test-Path -LiteralPath $destination) {
         $item = Get-Item -Force -LiteralPath $destination
@@ -124,16 +130,17 @@ foreach ($entry in $agentRoots.GetEnumerator()) {
             if (-not [StringComparer]::OrdinalIgnoreCase.Equals($resolvedTarget, $canonical)) {
                 throw "Refusing to replace link with a different target: $destination -> $resolvedTarget"
             }
-            $mode = $item.LinkType.ToLowerInvariant()
+            Remove-Item -LiteralPath $destination -Force
+        }
+        elseif ($item.PSIsContainer) {
+            Get-ChildItem -LiteralPath $destination -Force |
+                Remove-Item -Recurse -Force
         }
         else {
-            Copy-SkillTree -Source $canonical -Destination $destination
-            $mode = "copy"
+            throw "Agent skill destination is not a directory: $destination"
         }
     }
-    else {
-        New-Item -ItemType Junction -Path $destination -Target $canonical | Out-Null
-    }
+    Copy-SkillTree -Source $canonical -Destination $destination
 
     $installed += [pscustomobject]@{
         agent = $entry.Key

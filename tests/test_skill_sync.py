@@ -12,7 +12,7 @@ SYNC_SCRIPT = REPO_ROOT / "scripts" / "sync_edm_skill.ps1"
 SKILL_DIR = REPO_ROOT / "skills" / "edm-download"
 
 
-@pytest.mark.skipif(os.name != "nt", reason="Windows agent skill roots use junctions")
+@pytest.mark.skipif(os.name != "nt", reason="Windows paths require PowerShell sync")
 def test_sync_installs_skill_into_all_agent_roots(tmp_path):
     powershell = shutil.which("powershell")
     assert powershell, "Windows PowerShell is required"
@@ -48,6 +48,7 @@ def test_sync_installs_skill_into_all_agent_roots(tmp_path):
         "codebuddy",
         "workbuddy",
     }
+    assert {entry["mode"] for entry in status["agents"]} == {"copy"}
 
     relative_files = (
         Path("SKILL.md"),
@@ -70,6 +71,8 @@ def test_sync_installs_skill_into_all_agent_roots(tmp_path):
         user_home / ".workbuddy" / "skills" / "edm-download",
     )
     for installed_root in installed_roots:
+        assert not (Path(installed_root).is_symlink()
+                    or getattr(Path(installed_root), "is_junction", lambda: False)())
         for relative in relative_files:
             assert (installed_root / relative).read_bytes() == expected[relative]
 
